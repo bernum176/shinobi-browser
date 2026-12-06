@@ -1,118 +1,112 @@
 # Shinobi Browser
 
-A lightweight, privacy-conscious desktop browser project built with **Rust** and intended to use the **Servo** browser engine.
+Shinobi is an open-source, Windows-first desktop browser project built in Rust on top of the [Servo](https://github.com/servo/servo) browser engine.
 
-> **Project status:** Early scaffold / development in progress. This repository is not yet a functional web browser. The current Rust program is a buildable starting point; Servo rendering, the desktop window, navigation, tabs, downloads, and other browser features still need to be implemented.
+> **Development status:** early development. Shinobi has a working Servo-based desktop build with custom branding and a native Rust/egui New Tab page. It is not yet a consumer-ready browser. Browser-product features, compatibility, privacy controls, persistence, testing and release engineering remain under development.
 
-## Project goals
+## Product direction
 
-- Lightweight startup and resource usage
-- A clean, minimal desktop interface
-- Privacy-respecting defaults and transparent behavior
-- Windows-first development, with portability considered where practical
-- Open-source development and community contributions
+- Use Servo's existing engine and browser integration capabilities rather than reimplementing web-platform features.
+- Build the missing browser-product layer in Rust/egui.
+- Keep browser chrome and the native New Tab interface free of HTML, CSS and JavaScript.
+- Use Servo for normal web content.
+- Maintain a pinned Servo revision and a reproducible patch/bootstrap workflow.
+- Develop transparently in public; do not describe the project as release-ready until its functionality and security have been validated.
 
-## Planned architecture
+## Current implementation
 
-- **Language:** Rust
-- **Browser engine:** Servo (planned; not yet integrated)
-- **Build system:** Cargo
-- **Initial target:** 64-bit Windows
-- **Source hosting:** GitHub
+- Servo is included as a Git submodule at `engine/servo`.
+- Shinobi-specific Servo changes are maintained in `patches/servo-shinobi.patch`.
+- The pinned Servo revision is `207fbb4363ef5dc0b73743308e431ae2980f9aff`.
+- The existing Servoshell-based desktop build includes Shinobi branding and a native Rust/egui New Tab page.
+- The root `Cargo.toml` and `src/main.rs` are repository scaffolding; the browser executable is currently built through Servo's `mach` build system, not `cargo run` from the repository root.
 
-The browser UI and Servo embedding layer will be selected after validating the current Servo embedding options on the target Windows environment. Avoid treating Servo's internal shell as a drop-in browser library without checking the current official documentation.
+## Windows build
 
-## Current status
+### Prerequisites
 
-| Area | Status |
-|---|---|
-| Rust project scaffold | Done |
-| Cargo build | Ready to verify |
-| GitHub project documentation | Initial |
-| Servo integration | Not started |
-| Desktop window and UI | Not started |
-| Web page rendering | Not started |
-| Tabs and navigation | Not started |
-| Bookmarks and history | Not started |
-| Downloads and permissions | Not started |
-| Installer and release packaging | Not started |
+Install:
 
-## Prerequisites
+1. Git for Windows.
+2. Rust using [rustup](https://rustup.rs/).
+3. Visual Studio 2022 or later with **Desktop development with C++** and a Windows SDK.
+4. Python 3 and [uv](https://docs.astral.sh/uv/) as required by Servo's current build instructions.
+5. The additional Windows dependencies required by the pinned Servo revision.
 
-For Windows development:
+Consult the [Servo Book](https://book.servo.org/) for the supported Windows toolchain and dependency setup.
 
-1. Install Rust using [rustup](https://rustup.rs/).
-2. Install [Git for Windows](https://git-scm.com/downloads/win).
-3. Install [Visual Studio Community](https://visualstudio.microsoft.com/vs/community/) with **Desktop development with C++**, MSVC build tools, and a Windows SDK.
-4. Install Python 3 and [uv](https://docs.astral.sh/uv/) when following Servo's build instructions.
-
-Check the Rust installation in PowerShell:
+### Clone with the Servo submodule
 
 ```powershell
-rustc --version
-cargo --version
-rustup --version
-git --version
+git clone --recurse-submodules https://github.com/bernum176/shinobi-browser.git
+Set-Location shinobi-browser
 ```
 
-## Build the current scaffold
+If you already cloned without submodules:
 
 ```powershell
-git clone https://github.com/YOUR_GITHUB_USERNAME/shinobi-browser.git
-cd shinobi-browser
-cargo build
-cargo run
+git submodule update --init --recursive
 ```
 
-The current program prints a project banner. It does not render web pages yet.
+### Apply Shinobi's pinned Servo integration and build
 
-## Servo development
+From the repository root:
 
-Servo is maintained separately from this repository. Follow its official, up-to-date build and embedding documentation:
+```powershell
+.\scripts\bootstrap-servo.ps1 -Build
+```
 
-- [Servo repository](https://github.com/servo/servo)
-- [Servo Book](https://book.servo.org/)
-- [Servo API documentation](https://docs.rs/servo/)
-- [Servo project website](https://servo.org/)
+The script initializes the Servo submodule at the commit recorded by Shinobi, verifies the expected Servo revision, applies the tracked Shinobi patch (or recognizes when it is already applied), and optionally invokes Servo's development build. It stops rather than resetting or overwriting an unexpected Servo working tree.
 
-Do not assume that an older embedding example or API is still current. The next engineering milestone is to build Servo on the target Windows machine and validate the supported embedding approach before adding a dependency to this project.
+To prepare the checkout without compiling:
+
+```powershell
+.\scripts\bootstrap-servo.ps1
+```
+
+Servo's first build can take considerable time and disk space. Follow Servo's current documentation for platform-specific prerequisites and troubleshooting.
+
+### Build output
+
+The executable is produced by Servo's build system. Its output location depends on the Cargo target directory configured for the build. If `CARGO_TARGET_DIR` is set, Servo uses that directory; otherwise Cargo uses the engine checkout's default target directory.
+
+The Shinobi repository does not commit generated binaries or the `dist/` directory.
 
 ## Repository layout
 
 ```text
 shinobi-browser/
-├── .github/
-│   ├── ISSUE_TEMPLATE/
-│   └── workflows/
-├── docs/
-├── src/
-│   └── main.rs
-├── .gitignore
-├── rustfmt.toml
+├── .github/                 # Issue templates and CI
+├── assets/                  # Shinobi logo and application assets
+├── docs/                    # Architecture and build notes
+├── engine/servo/             # Pinned Servo Git submodule
+├── patches/                 # Shinobi-specific Servo patch
+├── scripts/                 # Reproducible development scripts
+├── src/                     # Root project scaffolding
 ├── Cargo.toml
-├── CONTRIBUTING.md
-├── LICENSE
-├── README.md
-└── SECURITY.md
+└── README.md
 ```
 
 ## Roadmap
 
-- [ ] Verify the Rust toolchain on Windows
-- [ ] Build Servo from its official source
-- [ ] Choose and validate the Servo embedding approach
-- [ ] Create the first desktop window
-- [ ] Render a web page
-- [ ] Add address bar and navigation controls
-- [ ] Add tabs and keyboard shortcuts
-- [ ] Add bookmarks and history
-- [ ] Add downloads and permission controls
-- [ ] Add privacy settings and private browsing
-- [ ] Profile memory, CPU, and startup time
-- [ ] Package Windows builds and publish releases
+- [x] Rust/egui-based Shinobi branding and native New Tab in Servoshell
+- [x] Pin Servo as a Git submodule
+- [x] Track Shinobi-specific Servo changes as a patch
+- [ ] Reproducible Windows bootstrap and build on a clean machine
+- [ ] Complete browser navigation and tab workflows
+- [ ] Application menu, bookmarks and bookmarks bar
+- [ ] Persistent profile, history and session restore
+- [ ] Downloads manager and browser prompts
+- [ ] Site permissions, privacy and security controls
+- [ ] Web compatibility, media and storage validation
+- [ ] Automated regression testing and release engineering
 
-## License
+Roadmap checkboxes describe project work, not a claim of consumer-ready completeness.
 
-The Shinobi project scaffold is licensed under the MIT License; see [LICENSE](LICENSE).
+## Contributing
 
-Servo and other third-party components retain their own licenses and notices. Before distributing a build that includes Servo, review the applicable licenses and include all required notices. Licensing this repository under MIT does not relicense Servo.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Contributions should preserve the Rust/egui browser UI requirement and should not silently change the pinned Servo revision.
+
+## Licensing
+
+Shinobi's own project files are licensed under the MIT License; see [LICENSE](LICENSE). Servo is a separate project and retains its own license, notices and third-party obligations. The Shinobi patch modifies Servo files that are subject to Servo's licensing terms. Review and include all required notices before redistributing builds.
