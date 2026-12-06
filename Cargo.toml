@@ -1,0 +1,10 @@
+[package]
+name = "shinobi-browser"
+version = "0.1.0"
+edition = "2021"
+description = "A lightweight, privacy-focused browser project built with Rust and Servo."
+license = "MIT"
+repository = "https://github.com/YOUR_GITHUB_USERNAME/shinobi-browser"
+readme = "README.md"
+
+[dependencies]

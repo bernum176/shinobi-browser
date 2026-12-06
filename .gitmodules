@@ -1,0 +1,3 @@
+[submodule "servo"]
+	path = engine/servo
+	url = https://github.com/servo/servo.git

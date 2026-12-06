@@ -1,0 +1,347 @@
+diff --git a/ports/servoshell/build.rs b/ports/servoshell/build.rs
+index 09a71d34f12..5be679bf79e 100644
+--- a/ports/servoshell/build.rs
++++ b/ports/servoshell/build.rs
+@@ -66,7 +66,7 @@ fn main() -> Result<(), Box<dyn Error>> {
+         #[cfg(windows)]
+         {
+             let mut res = winresource::WindowsResource::new();
+-            res.set_icon("../../resources/servo.ico");
++            res.set_icon("../../../../assets/shinobi.ico");
+             res.set_manifest_file("platform/windows/servoshell.exe.manifest");
+             res.compile().unwrap();
+         }
+diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
+index 3e56d61c143..08bfd332aa7 100644
+--- a/ports/servoshell/desktop/gui.rs
++++ b/ports/servoshell/desktop/gui.rs
+@@ -77,6 +77,12 @@ pub struct Gui {
+ 
+     location: String,
+ 
++    /// Search text shown on Shinobi's native new-tab page.
++    newtab_search: String,
++
++    /// Shinobi's bundled logo texture, retained between egui frames.
++    shinobi_logo: egui::TextureHandle,
++
+     /// Whether the location has been edited by the user without clicking Go.
+     location_dirty: bool,
+ 
+@@ -257,6 +263,40 @@ impl Gui {
+         let font_definitions = configure_fonts();
+         context.egui_ctx.set_fonts(font_definitions);
+ 
++        // Shinobi Browser - custom graphite and ember visual identity.
++        let mut visuals = egui::Visuals::dark();
++        visuals.panel_fill = egui::Color32::from_rgb(16, 17, 20);
++        visuals.window_fill = egui::Color32::from_rgb(25, 26, 30);
++        visuals.extreme_bg_color = egui::Color32::from_rgb(12, 13, 15);
++        visuals.faint_bg_color = egui::Color32::from_rgb(30, 31, 36);
++        visuals.widgets.noninteractive.bg_fill =
++            egui::Color32::from_rgb(22, 23, 27);
++        visuals.widgets.inactive.bg_fill =
++            egui::Color32::from_rgb(38, 39, 44);
++        visuals.widgets.hovered.bg_fill =
++            egui::Color32::from_rgb(55, 43, 38);
++        visuals.widgets.active.bg_fill =
++            egui::Color32::from_rgb(190, 79, 43);
++        visuals.selection.bg_fill =
++            egui::Color32::from_rgb(190, 79, 43);
++        visuals.override_text_color =
++            Some(egui::Color32::from_rgb(235, 235, 238));
++        context.egui_ctx.set_visuals(visuals);
++
++        // Embed the original Shinobi logo in the native egui new-tab page.
++        let logo_bytes = include_bytes!("../../../../../assets/shinobi.png");
++        let logo_image = image::load_from_memory(logo_bytes)
++            .expect("Shinobi logo should be a valid image")
++            .to_rgba8();
++        let logo_size = [logo_image.width() as usize, logo_image.height() as usize];
++        let logo_color_image =
++            egui::ColorImage::from_rgba_unmultiplied(logo_size, logo_image.as_raw());
++        let shinobi_logo = context.egui_ctx.load_texture(
++            "shinobi-logo",
++            logo_color_image,
++            egui::TextureOptions::LINEAR,
++        );
++
+         context
+             .egui_winit
+             .init_accesskit(event_loop, winit_window, event_loop_proxy);
+@@ -281,6 +321,8 @@ impl Gui {
+             context,
+             toolbar_height: Default::default(),
+             location: initial_url.to_string(),
++            newtab_search: String::new(),
++            shinobi_logo,
+             location_dirty: false,
+             load_status: LoadStatus::Complete,
+             status_text: None,
+@@ -342,10 +384,14 @@ impl Gui {
+         webview: WebView,
+         favicon_texture: Option<egui::load::SizedTexture>,
+     ) {
+-        let label = match (webview.page_title(), webview.url()) {
+-            (Some(title), _) if !title.is_empty() => title,
+-            (_, Some(url)) => url.to_string(),
+-            _ => "New Tab".into(),
++        let label = match webview.url() {
++            Some(url) if url.scheme() == "servo" && url.path() == "newtab" => "New Tab".into(),
++            Some(url) if url.host_str() == Some("shinobi-browser.pages.dev") => "Shinobi".into(),
++            _ => match (webview.page_title(), webview.url()) {
++                (Some(title), _) if !title.is_empty() => title,
++                (_, Some(url)) => url.to_string(),
++                _ => "New Tab".into(),
++            },
+         };
+ 
+         let inactive_bg_color = ui.visuals().window_fill;
+@@ -434,6 +480,8 @@ impl Gui {
+             location,
+             location_dirty,
+             favicon_textures,
++            newtab_search,
++            shinobi_logo,
+             ..
+         } = self;
+ 
+@@ -453,6 +501,14 @@ impl Gui {
+                         ui.available_size(),
+                         egui::Layout::left_to_right(egui::Align::Center),
+                         |ui| {
++                            ui.label(
++                                egui::RichText::new("SHINOBI")
++                                    .size(14.0)
++                                    .strong()
++                                    .color(egui::Color32::from_rgb(235, 105, 48)),
++                            );
++                            ui.add_space(12.0);
++
+                             let back_button =
+                                 ui.add_enabled(self.can_go_back, Gui::toolbar_button("ΓÅ┤"));
+                             back_button.widget_info(|| {
+@@ -685,6 +741,138 @@ impl Gui {
+                 }
+             }
+ 
++            // Render the Shinobi start surface above Servo's internal new-tab document.
++            // WebViewWidget remains registered for Servo lifecycle and AccessKit; the
++            // foreground egui Area is what users see and interact with.
++            let is_shinobi_newtab = active_webview
++                .as_ref()
++                .and_then(|webview| webview.url())
++                .is_some_and(|url| url.as_str().trim_end_matches('/') == "servo:newtab");
++
++            if is_shinobi_newtab {
++                egui::Area::new(egui::Id::new("shinobi-native-new-tab"))
++                    .order(egui::Order::Foreground)
++                    .fixed_pos(webview_rect.min)
++                    .show(ctx, |ui| {
++                        ui.set_min_size(webview_rect.size());
++                        ui.set_max_size(webview_rect.size());
++                        egui::Frame::NONE
++                            .fill(egui::Color32::from_rgb(17, 18, 22))
++                            .show(ui, |ui| {
++                                ui.set_min_size(webview_rect.size());
++                                ui.set_max_size(webview_rect.size());
++                                ui.vertical_centered(|ui| {
++                                    ui.add_space((ui.available_height() * 0.12).max(28.0));
++
++                                    let logo_width = 112.0;
++                                    let source_size = shinobi_logo.resolution_vec2();
++                                    let logo_height =
++                                        logo_width * source_size.y / source_size.x.max(1.0);
++                                    let logo = egui::load::SizedTexture::new(
++                                        shinobi_logo.id(),
++                                        egui::vec2(logo_width, logo_height),
++                                    );
++                                    ui.add(egui::Image::from_texture(logo));
++                                    ui.add_space(10.0);
++
++                                    ui.label(
++                                        egui::RichText::new("SHINOBI")
++                                            .size(34.0)
++                                            .strong()
++                                            .color(egui::Color32::from_rgb(244, 112, 55)),
++                                    );
++                                    ui.add_space(6.0);
++                                    ui.label(
++                                        egui::RichText::new("YOUR SPACE. YOUR WEB.")
++                                            .size(15.0)
++                                            .strong()
++                                            .color(egui::Color32::from_rgb(218, 220, 226)),
++                                    );
++                                    ui.add_space(5.0);
++                                    ui.label(
++                                        egui::RichText::new("Move quietly. Browse freely.")
++                                            .size(14.0)
++                                            .color(egui::Color32::from_rgb(145, 149, 160)),
++                                    );
++                                    ui.add_space(30.0);
++
++                                    let mut submit_search = false;
++                                    ui.horizontal(|ui| {
++                                        ui.add_space((ui.available_width() - 590.0).max(0.0) * 0.5);
++                                        let field_width = ui.available_width().min(500.0);
++                                        let search_response = ui.add_sized(
++                                            [field_width, 46.0],
++                                            egui::TextEdit::singleline(newtab_search)
++                                                .hint_text("Search the web or enter an address")
++                                                .margin(egui::vec2(14.0, 12.0)),
++                                        );
++                                        if search_response.lost_focus()
++                                            && ui.input(|input| input.key_pressed(Key::Enter))
++                                        {
++                                            submit_search = true;
++                                        }
++                                        if ui.add_sized(
++                                            [88.0, 46.0],
++                                            egui::Button::new(
++                                                egui::RichText::new("Search")
++                                                    .strong()
++                                                    .color(egui::Color32::WHITE),
++                                            )
++                                            .fill(egui::Color32::from_rgb(224, 91, 39)),
++                                        ).clicked() {
++                                            submit_search = true;
++                                        }
++                                    });
++
++                                    if submit_search {
++                                        let query = newtab_search.trim().to_owned();
++                                        if !query.is_empty() {
++                                            window.queue_user_interface_command(
++                                                UserInterfaceCommand::Go(query),
++                                            );
++                                            newtab_search.clear();
++                                        }
++                                    }
++
++                                    ui.add_space(28.0);
++                                    ui.label(
++                                        egui::RichText::new("QUICK ACCESS")
++                                            .size(11.0)
++                                            .strong()
++                                            .color(egui::Color32::from_rgb(119, 124, 137)),
++                                    );
++                                    ui.add_space(12.0);
++                                    ui.horizontal(|ui| {
++                                        ui.spacing_mut().item_spacing.x = 12.0;
++                                        // Three evenly sized shortcut tiles, centered under search.
++                                        ui.add_space((ui.available_width() - 396.0).max(0.0) * 0.5);
++                                        for (label, url) in [
++                                            ("Shinobi", "https://shinobi-browser.pages.dev"),
++                                            ("GitHub", "https://github.com/bernum176/shinobi-browser"),
++                                            ("Servo", "https://servo.org"),
++                                        ] {
++                                            let button = egui::Button::new(
++                                                egui::RichText::new(label)
++                                                    .size(14.0)
++                                                    .strong()
++                                                    .color(egui::Color32::from_rgb(226, 228, 233)),
++                                            )
++                                            .fill(egui::Color32::from_rgb(31, 33, 39))
++                                            .stroke(egui::Stroke::new(
++                                                1.0,
++                                                egui::Color32::from_rgb(65, 69, 80),
++                                            ));
++                                            if ui.add_sized([124.0, 42.0], button).clicked() {
++                                                window.queue_user_interface_command(
++                                                    UserInterfaceCommand::Go(url.to_owned()),
++                                                );
++                                            }
++                                        }
++                                    });
++                                });
++                            });
++                    });
++            }
+             let size = Size2D::new(webview_rect.width(), webview_rect.height()) * scale_factor;
+             if let Some(webview) = window.active_webview() &&
+                 size != webview.size()
+@@ -782,9 +970,15 @@ impl Gui {
+             return false;
+         }
+ 
+-        let current_url_string = window
+-            .active_webview()
+-            .and_then(|webview| Some(webview.url()?.to_string()));
++        let current_url_string = window.active_webview().and_then(|webview| {
++            let url = webview.url()?;
++            // Keep Servo's internal new-tab URL out of Shinobi's visible address bar.
++            Some(if url.as_str().trim_end_matches('/') == "servo:newtab" {
++                String::new()
++            } else {
++                url.to_string()
++            })
++        });
+         match current_url_string {
+             Some(location) if location != self.location => {
+                 self.location = location;
+diff --git a/ports/servoshell/desktop/headed_window.rs b/ports/servoshell/desktop/headed_window.rs
+index 5edcaba6150..0c5e5161878 100644
+--- a/ports/servoshell/desktop/headed_window.rs
++++ b/ports/servoshell/desktop/headed_window.rs
+@@ -60,7 +60,7 @@ use crate::window::{
+     ServoShellWindowId, TopLevelWebViewCreationRequest,
+ };
+ 
+-pub(crate) const INITIAL_WINDOW_TITLE: &str = "Servo";
++pub(crate) const INITIAL_WINDOW_TITLE: &str = "Shinobi Browser";
+ 
+ pub(crate) const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
+ 
+@@ -206,7 +206,7 @@ impl HeadedWindow {
+ 
+         #[cfg(any(target_os = "linux", target_os = "windows"))]
+         {
+-            let icon_bytes = include_bytes!("../../../resources/servo_64.png");
++            let icon_bytes = include_bytes!("../../../../../assets/shinobi.png");
+             winit_window.set_window_icon(Some(load_icon(icon_bytes)));
+         }
+ 
+diff --git a/ports/servoshell/prefs.rs b/ports/servoshell/prefs.rs
+index e557d8a3678..af4676ac283 100644
+--- a/ports/servoshell/prefs.rs
++++ b/ports/servoshell/prefs.rs
+@@ -119,7 +119,7 @@ impl Default for ServoShellPreferences {
+             clean_shutdown: false,
+             device_pixel_ratio_override: None,
+             headless: false,
+-            homepage: "https://servo.org".into(),
++            homepage: "https://shinobi-browser.pages.dev".into(),
+             initial_window_size: Size2D::new(1024, 740),
+             no_native_titlebar: true,
+             screen_size_override: None,
+@@ -588,7 +588,7 @@ struct CmdArgs {
+     zealous_gc: bool,
+ 
+     /// The url we should load.
+-    #[bpaf(positional("URL"), fallback(String::from("https://www.servo.org")))]
++    #[bpaf(positional("URL"), fallback(String::from("https://shinobi-browser.pages.dev")))]
+     url: String,
+ }
+ 
+diff --git a/ports/servoshell/window.rs b/ports/servoshell/window.rs
+index f6c0785d12e..390ae9b28cf 100644
+--- a/ports/servoshell/window.rs
++++ b/ports/servoshell/window.rs
+@@ -384,7 +384,7 @@ impl ServoShellWindow {
+                 },
+                 UserInterfaceCommand::NewWebView => {
+                     self.set_needs_update();
+-                    let url = Url::parse("servo:newtab").expect("Should always be able to parse");
++                    let url = Url::parse("servo:newtab").expect("Valid Servo new-tab URL");
+                     self.create_and_activate_toplevel_webview(
+                         state.clone(),
+                         TopLevelWebViewCreationRequest::WithUrl(url),
+@@ -401,7 +401,7 @@ impl ServoShellWindow {
+                     let url = match &creation_request {
+                         TopLevelWebViewCreationRequest::WithUrl(url) => url.clone(),
+                         TopLevelWebViewCreationRequest::WithCreateRequest(..) => {
+-                            Url::parse("servo:newtab").unwrap()
++                            Url::parse("servo:newtab").expect("Valid Servo new-tab URL")
+                         },
+                     };
+                     let platform_window = create_platform_window(url);

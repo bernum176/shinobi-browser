@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101114">
+<title>Shinobi — New Tab</title>
+<link rel="stylesheet" href="servo:style.css">
+</head>
+<body>
+<main class="page">
+    <header class="topbar">
+        <div class="brand">
+            <img src="servo:shinobi.png" alt="Shinobi">
+            <span>SHINOBI</span>
+        </div>
+        <div class="top-label">YOUR SPACE. YOUR WEB.</div>
+    </header>
+
+    <section class="hero">
+        <div class="greeting">WELCOME BACK</div>
+        <div id="clock" class="clock">--:--</div>
+        <div id="date" class="date">Loading date...</div>
+
+        <h1>Find your <span>way.</span></h1>
+        <p class="subtitle">A quieter place to explore the internet.</p>
+
+        <form id="searchForm" class="search">
+            <span class="search-icon">⌕</span>
+            <input id="searchInput" type="text"
+                placeholder="Search the web or enter an address..."
+                autocomplete="off" autofocus>
+            <button type="submit">SEARCH <span>↗</span></button>
+        </form>
+        <div class="search-hint">PRESS ENTER TO SEARCH</div>
+    </section>
+
+    <section class="shortcuts">
+        <div class="section-heading">
+            <span>QUICK ACCESS</span>
+            <span class="section-note">YOUR FAVOURITE DESTINATIONS</span>
+        </div>
+        <div class="tiles">
+            <a class="tile" href="https://www.google.com">
+                <span class="tile-icon google">G</span>
+                <span>Google</span>
+            </a>
+            <a class="tile" href="https://www.youtube.com">
+                <span class="tile-icon youtube">▶</span>
+                <span>YouTube</span>
+            </a>
+            <a class="tile" href="https://github.com">
+                <span class="tile-icon">⌘</span>
+                <span>GitHub</span>
+            </a>
+            <a class="tile" href="https://www.reddit.com">
+                <span class="tile-icon reddit">r</span>
+                <span>Reddit</span>
+            </a>
+            <a class="tile" href="https://mail.google.com">
+                <span class="tile-icon">✉</span>
+                <span>Mail</span>
+            </a>
+        </div>
+    </section>
+
+    <footer>
+        <span>SHINOBI BROWSER</span>
+        <span>MOVE SILENTLY. EXPLORE FREELY.</span>
+    </footer>
+</main>
+<script src="servo:app.js"></script>
+</body>
+</html>
