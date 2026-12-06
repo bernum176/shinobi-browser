@@ -1,20 +1,40 @@
-# Architecture notes
+# Shinobi architecture
 
-This document will evolve as the Servo integration is validated.
+## Current execution model
 
-## Intended boundaries
+Shinobi currently builds on Servo's Servoshell application. The pinned Servo source is a Git submodule under `engine/servo`. Shinobi-specific modifications to Servoshell are maintained as `patches/servo-shinobi.patch` and applied by `scripts/bootstrap-servo.ps1`.
 
-- `src/main.rs`: application entry point
-- `src/app/`: application lifecycle and top-level state (to be added)
-- `src/browser/`: browser-engine adapter and navigation state (to be added)
-- `src/ui/`: desktop interface (to be added)
-- `src/settings/`: persisted preferences (to be added)
-- `src/privacy/`: privacy controls and permission policy (to be added)
+The browser executable is built by Servo's `mach` build system from the submodule checkout. The root Cargo package is currently repository scaffolding; it is not the browser executable entry point.
 
-## Design constraints
+## UI and rendering boundary
 
-1. Keep the browser UI separate from the engine adapter.
-2. Avoid unnecessary background work and dependencies.
-3. Make permissions and network behavior visible and testable.
-4. Measure resource usage instead of making unverified "lightweight" claims.
-5. Track third-party licenses and notices before distributing builds.
+- **Shinobi browser chrome:** Rust and egui.
+- **Shinobi New Tab:** native Rust/egui UI, with the bundled Shinobi logo.
+- **Ordinary web pages:** rendered by Servo.
+- **Startup homepage and Home navigation:** the configured Shinobi website.
+- **New Tab and New Window:** the internal native Shinobi New Tab experience.
+
+Do not implement browser chrome or the native New Tab using HTML, CSS or JavaScript.
+
+## Patch and engine policy
+
+- Keep the Servo submodule pinned to the revision recorded in the repository.
+- Keep Shinobi changes as a reviewable patch until a deliberate upstreaming or maintained fork strategy is chosen.
+- Do not apply the patch to an arbitrary Servo revision.
+- Do not reset or clean a contributor's Servo checkout as part of bootstrap.
+- Treat Servo engine support, Servoshell integration and verified Shinobi user-facing behaviour as separate capability states.
+
+## Planned product modules
+
+These are architectural directions, not existing completed modules:
+
+- application lifecycle and browser state
+- tab and window management
+- navigation and address-bar state
+- bookmarks and history persistence
+- downloads and file interactions
+- profile, settings and session restore
+- permissions and privacy policy
+- automated compatibility and regression tests
+
+Introduce modules where they fit the existing Servo integration and APIs; do not duplicate engine functionality unnecessarily.
