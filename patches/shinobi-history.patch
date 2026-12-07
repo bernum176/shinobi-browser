@@ -17,7 +17,7 @@ diff --git a/ports/servoshell/running_app_state.rs b/ports/servoshell/running_ap
              focused_window: Default::default(),
 +            history_entries: Default::default(),
              #[cfg(all(
-@@ -784,3 +788,6 @@ impl WebViewDelegate for RunningAppState {
+@@ -788,3 +792,6 @@ impl WebViewDelegate for RunningAppState {
 -    fn notify_history_changed(&self, webview: WebView, _entries: Vec<Url>, _current: usize) {
 +    fn notify_history_changed(&self, webview: WebView, entries: Vec<Url>, current: usize) {
 +        self.history_entries
