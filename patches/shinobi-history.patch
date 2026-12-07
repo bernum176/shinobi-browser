@@ -29,8 +29,6 @@ diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
 --- a/ports/servoshell/desktop/gui.rs
 +++ b/ports/servoshell/desktop/gui.rs
 @@ -513,2 +513,29 @@
-                                     let mut experimental_preferences_enabled =
-                                         state.experimental_preferences_enabled();
 +                                    if let Some(webview) = window.active_webview() {
 +                                        ui.menu_button("History", |ui| {
 +                                            let history = state.history_entries.borrow();
