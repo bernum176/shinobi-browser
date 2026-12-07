@@ -93,7 +93,7 @@ diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
 +            home_icon,
              ..
          } = self;
-@@ -750,2 +751,2 @@ impl Gui {
+@@ -750 +751 @@ impl Gui {
 -                            let home_button = Gui::home_icon_button(ui);
 +                            let home_button = Gui::home_icon_button(ui, home_icon);
-                             if home_button.clicked() {
+                            if home_button.clicked() {
