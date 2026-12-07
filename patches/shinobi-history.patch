@@ -1,7 +1,7 @@
 diff --git a/ports/servoshell/running_app_state.rs b/ports/servoshell/running_app_state.rs
 --- a/ports/servoshell/running_app_state.rs
 +++ b/ports/servoshell/running_app_state.rs
-@@ -238,6 +238,9 @@ pub(crate) struct RunningAppState {
+@@ -293,6 +293,9 @@ pub(crate) struct RunningAppState {
      windows: RefCell<Vec<Rc<ServoShellWindow>>>,
  
      /// The currently focused [`ServoShellWindow`], if one is focused.
@@ -11,13 +11,13 @@ diff --git a/ports/servoshell/running_app_state.rs b/ports/servoshell/running_ap
 +    pub(crate) history_entries: RefCell<HashMap<WebViewId, (Vec<Url>, usize)>>,
 +
      /// Whether accessibility is active in servoshell.
-@@ -280,4 +283,5 @@ impl RunningAppState {
+@@ -335,4 +338,5 @@ impl RunningAppState {
          Self {
              windows: Default::default(),
              focused_window: Default::default(),
 +            history_entries: Default::default(),
              #[cfg(all(
-@@ -729,3 +733,6 @@ impl WebViewDelegate for RunningAppState {
+@@ -784,3 +788,6 @@ impl WebViewDelegate for RunningAppState {
 -    fn notify_history_changed(&self, webview: WebView, _entries: Vec<Url>, _current: usize) {
 +    fn notify_history_changed(&self, webview: WebView, entries: Vec<Url>, current: usize) {
 +        self.history_entries
@@ -28,7 +28,7 @@ diff --git a/ports/servoshell/running_app_state.rs b/ports/servoshell/running_ap
 diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
 --- a/ports/servoshell/desktop/gui.rs
 +++ b/ports/servoshell/desktop/gui.rs
-@@ -513,2 +513,31 @@
+@@ -645,2 +645,31 @@
 +                                    if let Some(webview) = window.active_webview() {
 +                                        ui.menu_button("History", |ui| {
 +                                            let history = state.history_entries.borrow();
