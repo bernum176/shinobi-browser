@@ -168,7 +168,7 @@ index 3e56d61c143..327d912265d 100644
 +
 +    fn home_icon_button(ui: &mut egui::Ui) -> egui::Response {
 +        let (rect, response) =
-+            ui.allocate_exact_size(Vec2::new(30.0, 28.0), egui::Sense::click());
++            ui.allocate_exact_size(Vec2::new(26.0, 26.0), egui::Sense::click());
 +
 +        if response.hovered() {
 +            ui.painter().rect_filled(
@@ -187,17 +187,17 @@ index 3e56d61c143..327d912265d 100644
 +        let stroke = egui::Stroke::new(1.7, color);
 +        let painter = ui.painter();
 +
-+        let roof = egui::pos2(rect.center().x, rect.top() + 4.5);
-+        let left_eave = egui::pos2(rect.left() + 4.5, rect.top() + 13.0);
-+        let right_eave = egui::pos2(rect.right() - 4.5, rect.top() + 13.0);
++        let roof = egui::pos2(rect.center().x, rect.top() + 5.0);
++        let left_eave = egui::pos2(rect.left() + 5.5, rect.top() + 11.0);
++        let right_eave = egui::pos2(rect.right() - 5.5, rect.top() + 11.0);
 +
-+        let left_wall_top = egui::pos2(rect.left() + 7.0, rect.top() + 11.5);
-+        let right_wall_top = egui::pos2(rect.right() - 7.0, rect.top() + 11.5);
-+        let left_bottom = egui::pos2(rect.left() + 7.0, rect.bottom() - 3.5);
-+        let right_bottom = egui::pos2(rect.right() - 7.0, rect.bottom() - 3.5);
++        let left_wall_top = egui::pos2(rect.left() + 7.0, rect.top() + 10.5);
++        let right_wall_top = egui::pos2(rect.right() - 7.0, rect.top() + 10.5);
++        let left_bottom = egui::pos2(rect.left() + 7.0, rect.bottom() - 5.0);
++        let right_bottom = egui::pos2(rect.right() - 7.0, rect.bottom() - 5.0);
 +
-+        let door_left_top = egui::pos2(rect.center().x - 3.0, rect.center().y + 3.0);
-+        let door_right_top = egui::pos2(rect.center().x + 3.0, rect.center().y + 3.0);
++        let door_left_top = egui::pos2(rect.center().x - 2.5, rect.center().y + 2.5);
++        let door_right_top = egui::pos2(rect.center().x + 2.5, rect.center().y + 2.5);
 +        let door_left_bottom = egui::pos2(door_left_top.x, left_bottom.y);
 +        let door_right_bottom = egui::pos2(door_right_top.x, right_bottom.y);
 +
@@ -247,7 +247,7 @@ index 3e56d61c143..327d912265d 100644
              ..
          } = self;
  
-@@ -453,6 +627,129 @@ impl Gui {
+@@ -453,6 +627,139 @@ impl Gui {
                          ui.available_size(),
                          egui::Layout::left_to_right(egui::Align::Center),
                          |ui| {
@@ -318,6 +318,16 @@ index 3e56d61c143..327d912265d 100644
 +                                if ui.button("Reload     Ctrl+R").clicked() {
 +                                    *location_dirty = false;
 +                                    window.queue_user_interface_command(UserInterfaceCommand::Reload);
++                                    ui.close();
++                                }
++                                if ui.button("Clear cookies & site storage").clicked() {
++                                    let manager = state.servo().site_data_manager();
++                                    manager.clear_cookies(None);
++                                    let storage_types = servo::StorageType::Local | servo::StorageType::Session;
++                                    let site_data = manager.site_data(storage_types);
++                                    let sites = site_data.iter().map(|site| site.name()).collect::<Vec<_>>();
++                                    let site_refs = sites.iter().map(String::as_str).collect::<Vec<_>>();
++                                    manager.clear_site_data(&site_refs, storage_types);
 +                                    ui.close();
 +                                }
 +                                if let Some(webview) = window.active_webview()
