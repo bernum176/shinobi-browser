@@ -1,0 +1,105 @@
+diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
+--- a/ports/servoshell/desktop/gui.rs
++++ b/ports/servoshell/desktop/gui.rs
+@@ -501,14 +501,101 @@ impl Gui {
+                         ui.available_size(),
+                         egui::Layout::left_to_right(egui::Align::Center),
+                         |ui| {
++                            // Shinobi keyboard shortcuts. Navigation remains in Servo's
++                            // existing WebView command path.
++                            if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::T)) {
++                                window.queue_user_interface_command(UserInterfaceCommand::NewWebView);
++                            }
++                            if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::N)) {
++                                window.queue_user_interface_command(UserInterfaceCommand::NewWindow(
++                                    TopLevelWebViewCreationRequest::WithUrl(
++                                        Url::parse("servo:newtab").expect("Valid Servo new-tab URL"),
++                                    ),
++                                ));
++                            }
++                            if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::W))
++                                && let Some(webview) = window.active_webview()
++                            {
++                                window.queue_user_interface_command(
++                                    UserInterfaceCommand::CloseWebView(webview.id()),
++                                );
++                            }
++                            if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::R)) {
++                                *location_dirty = false;
++                                window.queue_user_interface_command(UserInterfaceCommand::Reload);
++                            }
++                            if ui.input_mut(|input| input.consume_key(Modifiers::ALT, Key::ArrowLeft)) {
++                                *location_dirty = false;
++                                window.queue_user_interface_command(UserInterfaceCommand::Back);
++                            }
++                            if ui.input_mut(|input| input.consume_key(Modifiers::ALT, Key::ArrowRight)) {
++                                *location_dirty = false;
++                                window.queue_user_interface_command(UserInterfaceCommand::Forward);
++                            }
++                            ui.menu_button("☰", |ui| {
++                                ui.set_min_width(210.0);
++                                ui.heading("Shinobi Browser");
++                                ui.separator();
++                                if ui.button("New Tab     Ctrl+T").clicked() {
++                                    window.queue_user_interface_command(UserInterfaceCommand::NewWebView);
++                                    ui.close();
++                                }
++                                if ui.button("New Window     Ctrl+N").clicked() {
++                                    window.queue_user_interface_command(UserInterfaceCommand::NewWindow(
++                                        TopLevelWebViewCreationRequest::WithUrl(
++                                            Url::parse("servo:newtab").expect("Valid Servo new-tab URL"),
++                                        ),
++                                    ));
++                                    ui.close();
++                                }
++                                if ui.button("Home").clicked() {
++                                    window.queue_user_interface_command(UserInterfaceCommand::Go(
++                                        "https://shinobi-browser.pages.dev".into(),
++                                    ));
++                                    ui.close();
++                                }
++                                ui.separator();
++                                if ui.add_enabled(self.can_go_back, egui::Button::new("Back     Alt+Left")).clicked() {
++                                    *location_dirty = false;
++                                    window.queue_user_interface_command(UserInterfaceCommand::Back);
++                                    ui.close();
++                                }
++                                if ui.add_enabled(self.can_go_forward, egui::Button::new("Forward     Alt+Right")).clicked() {
++                                    *location_dirty = false;
++                                    window.queue_user_interface_command(UserInterfaceCommand::Forward);
++                                    ui.close();
++                                }
++                                if ui.button("Reload     Ctrl+R").clicked() {
++                                    *location_dirty = false;
++                                    window.queue_user_interface_command(UserInterfaceCommand::Reload);
++                                    ui.close();
++                                }
++                                if let Some(webview) = window.active_webview()
++                                    && ui.button("Close Tab     Ctrl+W").clicked()
++                                {
++                                    window.queue_user_interface_command(
++                                        UserInterfaceCommand::CloseWebView(webview.id()),
++                                    );
++                                    ui.close();
++                                }
++                            });
++                            ui.add_space(8.0);
++                            let home_button =
++                                ui.add(Gui::toolbar_button("⌂")).on_hover_text("Home");
++                            if home_button.clicked() {
++                                *location_dirty = false;
++                                window.queue_user_interface_command(UserInterfaceCommand::Go(
++                                    "https://shinobi-browser.pages.dev".into(),
++                                ));
++                            }
+                             ui.label(
+                                 egui::RichText::new("SHINOBI")
+                                     .size(14.0)
+                                     .strong()
+                                     .color(egui::Color32::from_rgb(235, 105, 48)),
+                             );
+                             ui.add_space(12.0);
+ 
+                             let back_button =
+                                 ui.add_enabled(self.can_go_back, Gui::toolbar_button("⏴"));
+                             back_button.widget_info(|| {
