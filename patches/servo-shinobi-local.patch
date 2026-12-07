@@ -12,7 +12,7 @@ index 09a71d34f12..5be679bf79e 100644
              res.compile().unwrap();
          }
 diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
-index 3e56d61c143..327d912265d 100644
+index 3e56d61c143..98d66747536 100644
 --- a/ports/servoshell/desktop/gui.rs
 +++ b/ports/servoshell/desktop/gui.rs
 @@ -70,6 +70,12 @@ pub struct ActiveTooltip {
@@ -247,7 +247,7 @@ index 3e56d61c143..327d912265d 100644
              ..
          } = self;
  
-@@ -453,6 +627,139 @@ impl Gui {
+@@ -453,6 +627,138 @@ impl Gui {
                          ui.available_size(),
                          egui::Layout::left_to_right(egui::Align::Center),
                          |ui| {
@@ -319,8 +319,7 @@ index 3e56d61c143..327d912265d 100644
 +                                    *location_dirty = false;
 +                                    window.queue_user_interface_command(UserInterfaceCommand::Reload);
 +                                    ui.close();
-+                                }
-+                                if ui.button("Clear cookies & site storage").clicked() {
++                                }                                if ui.button("Clear cookies & site storage").clicked() {
 +                                    let manager = state.servo().site_data_manager();
 +                                    manager.clear_cookies(None);
 +                                    let storage_types = servo::StorageType::Local | servo::StorageType::Session;
@@ -387,7 +386,7 @@ index 3e56d61c143..327d912265d 100644
                              let back_button =
                                  ui.add_enabled(self.can_go_back, Gui::toolbar_button("ΓÅ┤"));
                              back_button.widget_info(|| {
-@@ -581,6 +878,57 @@ impl Gui {
+@@ -581,6 +887,57 @@ impl Gui {
                  });
  
                  // A simple Tab header strip
@@ -445,7 +444,7 @@ index 3e56d61c143..327d912265d 100644
                  let outer = Panel::top("tabs").show(ctx, |ui| {
                      // Add scroll for overflowing tabs
                      egui::ScrollArea::horizontal()
-@@ -685,6 +1033,138 @@ impl Gui {
+@@ -685,6 +1042,138 @@ impl Gui {
                  }
              }
  
@@ -584,7 +583,7 @@ index 3e56d61c143..327d912265d 100644
              let size = Size2D::new(webview_rect.width(), webview_rect.height()) * scale_factor;
              if let Some(webview) = window.active_webview() &&
                  size != webview.size()
-@@ -782,9 +1262,15 @@ impl Gui {
+@@ -782,9 +1271,15 @@ impl Gui {
              return false;
          }
  
