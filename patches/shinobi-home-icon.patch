@@ -1,7 +1,7 @@
 diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
 --- a/ports/servoshell/desktop/gui.rs
 +++ b/ports/servoshell/desktop/gui.rs
-@@ -96,6 +96,9 @@ pub struct Gui {
+@@ -96,5 +96,8 @@ pub struct Gui {
      /// Shinobi's bundled logo texture, retained between egui frames.
      shinobi_logo: egui::TextureHandle,
  
@@ -10,7 +10,7 @@ diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
 +
      /// Whether the location has been edited by the user without clicking Go.
      location_dirty: bool,
-@@ -303,6 +306,18 @@ impl Gui {
+@@ -303,6 +306,23 @@ impl Gui {
              egui::TextureOptions::LINEAR,
          );
  
@@ -34,20 +34,20 @@ diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
          context
              .egui_winit
              .init_accesskit(event_loop, winit_window, event_loop_proxy);
-@@ -333,6 +348,7 @@ impl Gui {
+@@ -333,5 +353,6 @@ impl Gui {
              newtab_search: String::new(),
              shinobi_logo,
 +            home_icon,
              location_dirty: false,
              load_status: LoadStatus::Complete,
              status_text: None,
-@@ -448,7 +464,7 @@ impl Gui {
+@@ -448,4 +468,4 @@ impl Gui {
 -    fn home_icon_button(ui: &mut egui::Ui) -> egui::Response {
 +    fn home_icon_button(ui: &mut egui::Ui, icon: &egui::TextureHandle) -> egui::Response {
          let (rect, response) =
              ui.allocate_exact_size(Vec2::new(26.0, 26.0), egui::Sense::click());
  
-@@ -462,35 +478,17 @@ impl Gui {
+@@ -462,33 +482,13 @@ impl Gui {
          } else {
              ui.visuals().text_color()
          };
@@ -87,13 +87,13 @@ diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
  
          response.on_hover_text("Home")
      }
-@@ -607,6 +605,7 @@ impl Gui {
+@@ -604,4 +605,5 @@ impl Gui {
              newtab_search,
              shinobi_logo,
 +            home_icon,
              ..
          } = self;
-@@ -718,7 +717,7 @@ impl Gui {
+@@ -750,3 +751,3 @@ impl Gui {
 -                            let home_button = Gui::home_icon_button(ui);
 +                            let home_button = Gui::home_icon_button(ui, home_icon);
                              if home_button.clicked() {
