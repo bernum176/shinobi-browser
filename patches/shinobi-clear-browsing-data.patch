@@ -1,7 +1,7 @@
 diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
 --- a/ports/servoshell/desktop/gui.rs
 +++ b/ports/servoshell/desktop/gui.rs
-@@
+@@ -727,4 +727,7 @@
 -                                }                                if ui.button("Clear cookies & site storage").clicked() {
 +                                }
 +                                if ui.button("Clear browsing data").clicked() {
@@ -9,3 +9,4 @@ diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
 +                                    state.servo.network_manager().clear_cache();
                                      let manager = state.servo().site_data_manager();
                                      manager.clear_cookies(None);
+                                     let storage_types = servo::StorageType::Local | servo::StorageType::Session;
