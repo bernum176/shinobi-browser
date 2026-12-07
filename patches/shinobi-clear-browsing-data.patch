@@ -1,0 +1,11 @@
+diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
+--- a/ports/servoshell/desktop/gui.rs
++++ b/ports/servoshell/desktop/gui.rs
+@@
+-                                }                                if ui.button("Clear cookies & site storage").clicked() {
++                                }
++                                if ui.button("Clear browsing data").clicked() {
++                                    state.history_entries.borrow_mut().clear();
++                                    state.servo.network_manager().clear_cache();
+                                     let manager = state.servo().site_data_manager();
+                                     manager.clear_cookies(None);
