@@ -28,7 +28,7 @@ diff --git a/ports/servoshell/running_app_state.rs b/ports/servoshell/running_ap
 diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
 --- a/ports/servoshell/desktop/gui.rs
 +++ b/ports/servoshell/desktop/gui.rs
-@@ -645,2 +645,31 @@
+@@ -687,2 +687,31 @@
 +                                    if let Some(webview) = window.active_webview() {
 +                                        ui.menu_button("History", |ui| {
 +                                            let history = state.history_entries.borrow();
