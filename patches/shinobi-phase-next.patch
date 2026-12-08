@@ -199,7 +199,7 @@ diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
 diff --git a/ports/servoshell/build.rs b/ports/servoshell/build.rs
 --- a/ports/servoshell/build.rs
 +++ b/ports/servoshell/build.rs
-@@ -8,6 +8,57 @@
+@@ -8,5 +8,51 @@
  use std::io::Write;
  use std::path::Path;
  use std::process::Command;
@@ -270,7 +270,7 @@ diff --git a/ports/servoshell/build.rs b/ports/servoshell/build.rs
 diff --git a/ports/servoshell/Cargo.toml b/ports/servoshell/Cargo.toml
 --- a/ports/servoshell/Cargo.toml
 +++ b/ports/servoshell/Cargo.toml
-@@ -23,6 +23,9 @@
+@@ -23,4 +23,7 @@
  [lints]
  workspace = true
  
