@@ -195,7 +195,8 @@ diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
              // If the top parts of the GUI changed size, then update the size of the WebView and also
              // the size of its RenderingContext.
              let webview_rect = ctx.available_rect_before_wrap();
-             headed_window.for_each_active_dialog(window, |dialog| dialog.update(ctx, webview_rect));diff --git a/ports/servoshell/build.rs b/ports/servoshell/build.rs
+             headed_window.for_each_active_dialog(window, |dialog| dialog.update(ctx, webview_rect));
+diff --git a/ports/servoshell/build.rs b/ports/servoshell/build.rs
 --- a/ports/servoshell/build.rs
 +++ b/ports/servoshell/build.rs
 @@ -8,6 +8,57 @@
