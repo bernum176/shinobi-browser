@@ -8,5 +8,6 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
+/site.zip
 
 dist/

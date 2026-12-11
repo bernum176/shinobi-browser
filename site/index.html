@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101114">
+<title>Shinobi Browser — a quiet web, built in Rust on Servo</title>
+<meta name="description" content="Shinobi is an open-source, Windows-first desktop browser built in Rust on the Servo engine. Early development; not yet consumer-ready.">
+<link rel="icon" href="/logo.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div>
+
+<header class="topbar">
+    <a class="brand" href="/">
+        <img src="/logo.png" alt="" width="36" height="36">
+        <span>SHINOBI</span>
+    </a>
+    <nav class="nav">
+        <a href="#status">Status</a>
+        <a href="#features">Features</a>
+        <a href="#build">Build</a>
+        <a class="nav-out" href="https://github.com/bernum176/shinobi-browser">GitHub ↗</a>
+    </nav>
+</header>
+
+<main>
+    <section class="hero">
+        <img class="wordmark" src="/wordmark.png" alt="Shinobi" width="900" height="379">
+        <p class="eyebrow">MOVE SILENTLY. EXPLORE FREELY.</p>
+        <h1>A quiet browser,<br>built in Rust on <span>Servo</span>.</h1>
+        <p class="lede">
+            Shinobi is an open-source desktop browser for Windows. The web engine is
+            Servo. The browser around it is native Rust and egui, not HTML.
+        </p>
+        <div class="actions">
+            <a class="btn" href="https://github.com/bernum176/shinobi-browser">View the source ↗</a>
+            <a class="btn ghost" href="#build">Build it yourself</a>
+        </div>
+        <p class="notice">
+            <strong>Early development.</strong> Shinobi is not consumer-ready. Many web
+            features and browser features are still missing.
+        </p>
+    </section>
+
+    <section id="status" class="band">
+        <div class="band-head">
+            <span>WHERE IT STANDS</span>
+            <span class="note">DECEMBER 2026</span>
+        </div>
+        <div class="grid">
+            <article class="card">
+                <h2>Working today</h2>
+                <ul>
+                    <li>Servo render engine, pinned to a known revision</li>
+                    <li>Native egui browser chrome and New Tab page</li>
+                    <li>Tab strip, address bar and history navigation</li>
+                    <li>Bookmarks, downloads pane and session restore</li>
+                    <li>Settings for home page, search engine and download folder</li>
+                </ul>
+            </article>
+            <article class="card">
+                <h2>Not ready yet</h2>
+                <ul>
+                    <li>Video and audio streaming that needs MSE</li>
+                    <li>Many sign-in and bot-check pages</li>
+                    <li>Installer and signed releases</li>
+                    <li>Extensions, profiles and sync</li>
+                    <li>Security review</li>
+                </ul>
+            </article>
+        </div>
+    </section>
+
+    <section id="features" class="band">
+        <div class="band-head">
+            <span>HOW IT IS BUILT</span>
+            <span class="note">SMALL CORE. FEW DEPENDENCIES.</span>
+        </div>
+        <div class="grid three">
+            <article class="card">
+                <div class="num">01</div>
+                <h2>Engine: Servo</h2>
+                <p>
+                    Servo does the web platform work: layout, style, script and network.
+                    Shinobi tracks a pinned revision and keeps its changes in one patch.
+                </p>
+            </article>
+            <article class="card">
+                <div class="num">02</div>
+                <h2>Chrome: Rust and egui</h2>
+                <p>
+                    Tabs, menus, settings and prompts are drawn by native Rust code.
+                    No HTML, CSS or JavaScript sits in the browser user interface.
+                </p>
+            </article>
+            <article class="card">
+                <div class="num">03</div>
+                <h2>Path: open</h2>
+                <p>
+                    Public repository, public roadmap and a reproducible Windows build.
+                    Work is visible while it happens, not after a launch.
+                </p>
+            </article>
+        </div>
+    </section>
+
+    <section id="build" class="band">
+        <div class="band-head">
+            <span>BUILD ON WINDOWS</span>
+            <span class="note">RUST · VISUAL STUDIO 2022 · PYTHON 3</span>
+        </div>
+        <div class="build">
+            <p>
+                Clone the repository with the Servo submodule, then run the bootstrap
+                script. It checks the Servo revision, applies the Shinobi patch and can
+                start the build.
+            </p>
+<pre><code>git clone --recurse-submodules https://github.com/bernum176/shinobi-browser.git
+Set-Location shinobi-browser
+.\scripts\bootstrap-servo.ps1 -Build</code></pre>
+            <p class="note">
+                The first build takes a long time and much disk space. See the
+                <a href="https://github.com/bernum176/shinobi-browser/blob/main/README.md">README</a>
+                and the <a href="https://book.servo.org/">Servo Book</a>.
+            </p>
+        </div>
+    </section>
+</main>
+
+<footer>
+    <span>SHINOBI BROWSER · MIT LICENCE</span>
+    <span>BUILT ON <a href="https://servo.org/">SERVO</a></span>
+</footer>
+</body>
+</html>
