@@ -174,8 +174,9 @@ h1 span { color: var(--accent); }
 
 .band-head {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
-    gap: 16px;
+    gap: 6px 16px;
     padding-bottom: 16px;
     border-bottom: 1px solid var(--line);
     font-size: 10px;
@@ -183,6 +184,8 @@ h1 span { color: var(--accent); }
     letter-spacing: 2px;
     color: #c6c6cb;
 }
+
+.band-head > span:first-child { white-space: nowrap; }
 
 .note { color: var(--dim); }
 
@@ -248,6 +251,16 @@ h1 span { color: var(--accent); }
     font-weight: 800;
     letter-spacing: 2px;
 }
+
+.more {
+    margin: 20px 0 0;
+    max-width: 760px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.more a { color: var(--accent); text-decoration: none; }
+.more a:hover { text-decoration: underline; }
 
 .build { margin-top: 24px; max-width: 760px; }
 .build p { margin: 0 0 18px; color: #a8a8b1; font-size: 14px; }

@@ -7,7 +7,7 @@
 <title>Shinobi Browser — a quiet web, built in Rust on Servo</title>
 <meta name="description" content="Shinobi is an open-source, Windows-first desktop browser built in Rust on the Servo engine. Early development; not yet consumer-ready.">
 <link rel="icon" href="/logo.png">
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/style.css?v=20261212">
 </head>
 <body>
 <div class="grain" aria-hidden="true"></div>
@@ -20,6 +20,7 @@
     <nav class="nav">
         <a href="#status">Status</a>
         <a href="#features">Features</a>
+        <a href="#next">Next</a>
         <a href="#build">Build</a>
         <a class="nav-out" href="https://github.com/bernum176/shinobi-browser">GitHub ↗</a>
     </nav>
@@ -58,6 +59,7 @@
                     <li>Tab strip, address bar and history navigation</li>
                     <li>Bookmarks, downloads pane and session restore</li>
                     <li>Settings for home page, search engine and download folder</li>
+                    <li>Network X-Ray pill: request count and third-party blocking</li>
                 </ul>
             </article>
             <article class="card">
@@ -78,7 +80,7 @@
             <span>HOW IT IS BUILT</span>
             <span class="note">SMALL CORE. FEW DEPENDENCIES.</span>
         </div>
-        <div class="grid three">
+        <div class="grid">
             <article class="card">
                 <div class="num">01</div>
                 <h2>Engine: Servo</h2>
@@ -87,23 +89,51 @@
                     Shinobi tracks a pinned revision and keeps its changes in one patch.
                 </p>
             </article>
+        </div>
+    </section>
+
+    <section id="next" class="band">
+        <div class="band-head">
+            <span>WHAT COMES NEXT</span>
+            <span class="note">IN DEVELOPMENT · EASY AND MOST ASKED FIRST</span>
+        </div>
+        <div class="grid three">
             <article class="card">
-                <div class="num">02</div>
-                <h2>Chrome: Rust and egui</h2>
+                <div class="num">NOW · IN THE BUILD</div>
+                <h2>Network X-Ray</h2>
                 <p>
-                    Tabs, menus, settings and prompts are drawn by native Rust code.
-                    No HTML, CSS or JavaScript sits in the browser user interface.
+                    A pill in the toolbar counts the requests a page makes and how many
+                    come from other sites. Click it to stop third-party loads at the
+                    engine level, before they run; the pill turns red and counts them.
+                    Tested in a packaged build on 12 December 2026. The switch resets
+                    when the app restarts for now.
                 </p>
             </article>
             <article class="card">
-                <div class="num">03</div>
-                <h2>Path: open</h2>
+                <div class="num">THEN · ABOUT 2 DAYS</div>
+                <h2>Compatibility fixes</h2>
                 <p>
-                    Public repository, public roadmap and a reproducible Windows build.
-                    Work is visible while it happens, not after a launch.
+                    If a page looks broken, reload it with a Chrome user agent, or open
+                    it in your default browser. Two menu items for the most common
+                    complaint about a young engine.
+                </p>
+            </article>
+            <article class="card">
+                <div class="num">AFTER · 1–2 WEEKS</div>
+                <h2>Checkpoints</h2>
+                <p>
+                    Name your open tabs and save them as one plain file. Close all of
+                    them and bring the set back later. No account, no cloud, and files
+                    you can copy, back up or share.
                 </p>
             </article>
         </div>
+        <p class="more">
+            Later: Reader mode, then full-text search over the pages you have read.
+            Scroll and form restore inside a checkpoint wait for engine support.
+            The full order and time estimates are in docs/FEATURES.md in the source tree.
+            Items here are in development, not shipped.
+        </p>
     </section>
 
     <section id="build" class="band">

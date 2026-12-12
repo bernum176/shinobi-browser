@@ -1,0 +1,25 @@
+No build type specified so assuming `--dev`.
+Error running mach:
+
+    ['test-wpt', '--log-raw', '../../test-results/wpt-raw-20261211-003313.log', 'cookies']
+
+The error occurred in the implementation of the invoked mach command.
+
+This should never occur and is likely a bug in the implementation of that
+command.
+
+If filing a bug, please include the full output of mach, including this error
+message.
+
+The details of the failure are as follows:
+
+servo.command_base.BuildNotFound: No Servo binary found. Perhaps you forgot to run `./mach build`?
+
+  File "D:\Users\Seshan Hari\Documnts\shinobi-browser-github-starter\shinobi-browser\engine\servo\python\servo\command_base.py", line 628, in target_configuration_decorator
+    return original_function(self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Users\Seshan Hari\Documnts\shinobi-browser-github-starter\shinobi-browser\engine\servo\python\servo\command_base.py", line 600, in configuration_decorator
+    kwargs["servo_binary"] = kwargs.get("bin") or self.get_binary_path(
+                                                  ^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Users\Seshan Hari\Documnts\shinobi-browser-github-starter\shinobi-browser\engine\servo\python\servo\command_base.py", line 360, in get_binary_path
+    raise BuildNotFound("No Servo binary found. Perhaps you forgot to run `./mach build`?")

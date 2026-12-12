@@ -63,3 +63,7 @@ another name gives another `*.pages.dev` address.
 The Cloudflare connection in this window fails on every call with error
 `6003` / `6103`, "Invalid format for X-Auth-Key header". So deploys go through
 the dashboard until that link is made again.
+
+Later note: the deploy of 2026-12-12 used the Pages Direct Upload API with an
+API token instead of the linked app. See `site-deploy-20261212.md`. The project
+also has a GitHub link, but deploys use the API upload, not a Git build.

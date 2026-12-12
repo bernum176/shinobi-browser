@@ -72,6 +72,30 @@ The executable is produced by Servo's build system. Its output location depends 
 
 The Shinobi repository does not commit generated binaries or the `dist/` directory.
 
+### Package the Windows build
+
+Servo makes `target\release\servoshell.exe`. The package copy has the name
+`Shinobi.exe`. Run this from the repository root:
+
+```powershell
+.\scripts\package-windows.ps1
+```
+
+The script builds a release binary, copies it to `dist\Shinobi\Shinobi.exe`,
+copies the runtime DLLs that sit next to it (ANGLE `libEGL.dll` and
+`libGLESv2.dll`, the MSVC runtime), copies the Shinobi assets and Servo's
+`resources` folder, keeps the old executable in `backups\`, and prints the
+Windows file properties of the new file. The GStreamer runtime is copied
+too: the script finds it in `<target>\dependencies\gstreamer\1.0\msvc_X86_64`
+when the build made one, and `-GStreamerRoot <install root>` names another
+copy. `-SkipBuild` copies the present build without compiling again.
+
+The Cargo binary name stays `servoshell` on purpose: Servo's own tools and
+tests look for `target\release\servoshell.exe`. Only the package copy is named
+`Shinobi.exe`. The Windows properties (description, product name, original file
+name) come from `[package.metadata.winresource]` in
+`engine/servo/ports/servoshell/Cargo.toml`.
+
 ## Repository layout
 
 ```text
@@ -97,11 +121,18 @@ shinobi-browser/
 - [ ] Application menu, bookmarks and bookmarks bar
 - [ ] Persistent profile, history and session restore
 - [ ] Downloads manager and browser prompts
+- [x] Network X-Ray pill: live request count and third-party blocking (development builds)
 - [ ] Site permissions, privacy and security controls
 - [ ] Web compatibility, media and storage validation
 - [ ] Automated regression testing and release engineering
 
 Roadmap checkboxes describe project work, not a claim of consumer-ready completeness.
+
+### Feature order
+
+The next selling features, their order and their time estimates are in
+[docs/FEATURES.md](docs/FEATURES.md). The order is: Network X-Ray pill, then the
+compatibility fixes, then Checkpoints, then Reader mode and full-text history search.
 
 ## Contributing
 
@@ -109,4 +140,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Contributions should preserve the Rust/e
 
 ## Licensing
 
-Shinobi's own project files are licensed under the MIT License; see [LICENSE](LICENSE). Servo is a separate project and retains its own license, notices and third-party obligations. The Shinobi patch modifies Servo files that are subject to Servo's licensing terms. Review and include all required notices before redistributing builds.
+Shinobi's own project files are licensed under the MIT License; see [LICENSE](LICENSE).
+The name and the logo are brand marks, not part of the license: see
+[TRADEMARKS.md](TRADEMARKS.md). Servo is a separate project and retains its own license, notices and third-party obligations. The Shinobi patch modifies Servo files that are subject to Servo's licensing terms. Review and include all required notices before redistributing builds.

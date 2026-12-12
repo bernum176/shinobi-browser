@@ -11,3 +11,9 @@ Thumbs.db
 /site.zip
 
 dist/
+
+# Local backups of build output (exe copies) are not source.
+/backups/
+
+# Older asset copies kept by hand before a change.
+/assets/*.before-*
