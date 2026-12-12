@@ -1,0 +1,1782 @@
+diff --git a/components/net/connector.rs b/components/net/connector.rs
+index d13b910a3db..0a67594f28e 100644
+--- a/components/net/connector.rs
++++ b/components/net/connector.rs
+@@ -229,7 +229,18 @@ where
+         cx: &mut Context<'_>,
+         buf: hyper::rt::ReadBufCursor<'_>,
+     ) -> Poll<Result<(), io::Error>> {
+-        std::pin::Pin::new(&mut self.get_mut().inner).poll_read(cx, buf)
++        let result = std::pin::Pin::new(&mut self.get_mut().inner).poll_read(cx, buf);
++        match result {
++            // Some servers close the TLS connection without sending `close_notify`, for example
++            // when the response body is delimited by closing the connection. Firefox and Chrome
++            // treat this as the end of the body. Do the same, so that such responses load.
++            // A body that is cut short while it still has framing left (for example a length or
++            // a chunk that never arrives) is still reported as an error by hyper.
++            Poll::Ready(Err(error)) if error.kind() == io::ErrorKind::UnexpectedEof => {
++                Poll::Ready(Ok(()))
++            },
++            other => other,
++        }
+     }
+ }
+ 
+diff --git a/components/net/cookie.rs b/components/net/cookie.rs
+index 1146063af4b..7a8c83ea555 100644
+--- a/components/net/cookie.rs
++++ b/components/net/cookie.rs
+@@ -24,6 +24,21 @@ use serde::{Deserialize, Serialize};
+ use servo_url::ServoUrl;
+ use time::{Date, Duration, Month, OffsetDateTime, Time};
+ 
++/// How the request's site compares to the site of the document that made it.
++/// <https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-20.html#name-same-site-and-cross-site-r>
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub enum SameSiteContext {
++    /// The initiator is not known, for example a request with no referrer.
++    Unknown,
++    /// The request is same-site with its initiator.
++    SameSite,
++    /// The request is cross-site with its initiator.
++    CrossSite,
++    /// The request is a cross-site top-level navigation with a safe method, so Lax cookies
++    /// are still sent.
++    CrossSiteLaxAllowed,
++}
++
+ /// A stored cookie that wraps the definition in cookie-rs. This is used to implement
+ /// various behaviours defined in the spec that rely on an associated request URL,
+ /// which cookie-rs and hyper's header parsing do not support.
+@@ -334,7 +349,12 @@ impl ServoCookie {
+     }
+ 
+     /// <http://tools.ietf.org/html/rfc6265#section-5.4> step 1
+-    pub fn appropriate_for_url(&self, url: &ServoUrl, source: CookieSource) -> bool {
++    pub fn appropriate_for_url(
++        &self,
++        url: &ServoUrl,
++        source: CookieSource,
++        same_site_context: SameSiteContext,
++    ) -> bool {
+         if log_enabled!(Level::Debug) {
+             debug!(
+                 " === SENT COOKIE : {} {} {:?} {:?}",
+@@ -376,7 +396,18 @@ impl ServoCookie {
+         if self.cookie.http_only().unwrap_or(false) && source == CookieSource::NonHTTP {
+             return false;
+         }
+-        // TODO: Apply same site checks
++        // If the cookie's same-site-flag is Strict, then exclude the cookie if the request is
++        // cross-site. If the flag is Lax, then exclude it unless this is a safe top-level
++        // navigation.
++        match (self.cookie.same_site(), same_site_context) {
++            (
++                Some(cookie::SameSite::Strict),
++                SameSiteContext::CrossSite | SameSiteContext::CrossSiteLaxAllowed,
++            ) => return false,
++            (Some(cookie::SameSite::Lax), SameSiteContext::CrossSite) => return false,
++            _ => {},
++        }
++
+         // TOOD: Apply Partitioning checks
+ 
+         true
+diff --git a/components/net/cookie_storage.rs b/components/net/cookie_storage.rs
+index fc74d8b1428..8f90bfbc8ef 100644
+--- a/components/net/cookie_storage.rs
++++ b/components/net/cookie_storage.rs
+@@ -25,7 +25,7 @@ use servo_base::generic_channel::GenericCallback;
+ use servo_base::id::CookieStoreId;
+ use servo_url::ServoUrl;
+ 
+-use crate::cookie::ServoCookie;
++use crate::cookie::{SameSiteContext, ServoCookie};
+ 
+ #[derive(Clone, Debug, Deserialize, Serialize, MallocSizeOf)]
+ pub struct CookieStorage {
+@@ -350,9 +350,14 @@ impl CookieStorage {
+     }
+ 
+     // http://tools.ietf.org/html/rfc6265#section-5.4
+-    pub fn cookies_for_url(&mut self, url: &ServoUrl, source: CookieSource) -> Option<String> {
++    pub fn cookies_for_url(
++        &mut self,
++        url: &ServoUrl,
++        source: CookieSource,
++        same_site_context: SameSiteContext,
++    ) -> Option<String> {
+         // Let cookie-list be the set of cookies from the cookie store
+-        let cookie_list = self.cookies_data_for_url(url, source);
++        let cookie_list = self.cookies_data_for_url(url, source, same_site_context);
+ 
+         let reducer = |acc: String, cookie: Cookie<'static>| -> String {
+             // Serialize the cookie-list into a cookie-string by processing each cookie in the cookie-list in order:
+@@ -382,7 +387,8 @@ impl CookieStorage {
+     /// <https://cookiestore.spec.whatwg.org/#query-cookies>
+     pub fn query_cookies(&mut self, url: &ServoUrl, name: Option<String>) -> Vec<Cookie<'static>> {
+         // 1. Retrieve cookie-list given request-uri and "non-HTTP" source
+-        let cookie_list = self.cookies_data_for_url(url, CookieSource::NonHTTP);
++        let cookie_list =
++            self.cookies_data_for_url(url, CookieSource::NonHTTP, SameSiteContext::Unknown);
+ 
+         // 3. For each cookie in cookie-list, run these steps:
+         // 3.2. If name is given, then run these steps:
+@@ -404,13 +410,14 @@ impl CookieStorage {
+         &'a mut self,
+         url: &'a ServoUrl,
+         source: CookieSource,
++        same_site_context: SameSiteContext,
+     ) -> impl Iterator<Item = cookie::Cookie<'static>> + 'a {
+         let domain = reg_host(url.host_str().unwrap_or(""));
+         let cookies = self.cookies_map.entry(domain).or_default();
+ 
+         cookies
+             .iter_mut()
+-            .filter(move |c| c.appropriate_for_url(url, source))
++            .filter(move |c| c.appropriate_for_url(url, source, same_site_context))
+             .sorted_by(|a: &&mut ServoCookie, b: &&mut ServoCookie| {
+                 // The user agent SHOULD sort the cookie-list
+                 CookieStorage::cookie_comparator(a, b)
+@@ -441,7 +448,7 @@ fn observable_changes(url: &ServoUrl, changes: &[ServoCookieChange]) -> Vec<Cook
+         .filter(|change| {
+             change
+                 .cookie
+-                .appropriate_for_url(url, CookieSource::NonHTTP)
++                .appropriate_for_url(url, CookieSource::NonHTTP, SameSiteContext::Unknown)
+         })
+         .map(|change| CookieChange {
+             cookie: Serde(change.cookie.cookie.clone()),
+diff --git a/components/net/http_loader.rs b/components/net/http_loader.rs
+index ddf661aa551..1e6c0dc63bb 100644
+--- a/components/net/http_loader.rs
++++ b/components/net/http_loader.rs
+@@ -82,7 +82,7 @@ use crate::async_runtime::spawn_task;
+ use crate::connector::{
+     CertificateErrorOverrideManager, ServoClient, TlsHandshakeInfo, create_tls_config,
+ };
+-use crate::cookie::ServoCookie;
++use crate::cookie::{SameSiteContext, ServoCookie};
+ use crate::cookie_storage::CookieStorage;
+ use crate::decoder::Decoder;
+ #[cfg(feature = "devtools")]
+@@ -418,14 +418,37 @@ pub fn determine_requests_referrer(
+     }
+ }
+ 
++/// Decides if the request is same-site with the document that started it, using the referrer as
++/// the initiator's site. A safe top-level navigation still gets Lax cookies.
++fn cookie_same_site_context(request: &Request) -> SameSiteContext {
++    let referrer = match &request.referrer {
++        Referrer::ReferrerUrl(referrer) | Referrer::Client(referrer) => referrer,
++        Referrer::NoReferrer => return SameSiteContext::Unknown,
++    };
++
++    if is_same_site(&referrer.origin(), &request.current_url().origin()) {
++        return SameSiteContext::SameSite;
++    }
++
++    if request.destination == Destination::Document &&
++        matches!(request.method, Method::GET | Method::HEAD)
++    {
++        return SameSiteContext::CrossSiteLaxAllowed;
++    }
++
++    SameSiteContext::CrossSite
++}
++
+ fn set_request_cookies(
+     url: &ServoUrl,
+     headers: &mut HeaderMap,
+     cookie_jar: &RwLock<CookieStorage>,
++    same_site_context: SameSiteContext,
+ ) {
+     let mut cookie_jar = cookie_jar.write();
+     cookie_jar.remove_expired_cookies_for_url(url);
+-    if let Some(cookie_list) = cookie_jar.cookies_for_url(url, CookieSource::HTTP) &&
++    if let Some(cookie_list) =
++        cookie_jar.cookies_for_url(url, CookieSource::HTTP, same_site_context) &&
+         let Ok(cookie_list_header_value) = HeaderValue::from_bytes(cookie_list.as_bytes())
+     {
+         headers.insert(header::COOKIE, cookie_list_header_value);
+@@ -1639,10 +1662,12 @@ async fn http_network_or_cache_fetch(
+         // Substep 1
+         // TODO http://mxr.mozilla.org/servo/source/components/net/http_loader.rs#504
+         // XXXManishearth http_loader has block_cookies: support content blocking here too
++        let same_site_context = cookie_same_site_context(http_request);
+         set_request_cookies(
+             &current_url,
+             &mut http_request.headers,
+             &context.state.cookie_jar,
++            same_site_context,
+         );
+         // Substep 2
+         if !http_request.headers.contains_key(header::AUTHORIZATION) {
+diff --git a/components/net/resource_thread.rs b/components/net/resource_thread.rs
+index f08be2be554..72a594dcf3e 100644
+--- a/components/net/resource_thread.rs
++++ b/components/net/resource_thread.rs
+@@ -51,7 +51,7 @@ use crate::async_runtime::{init_async_runtime, spawn_task};
+ use crate::connector::{
+     CACertificates, CertificateErrorOverrideManager, create_http_client, create_tls_config,
+ };
+-use crate::cookie::ServoCookie;
++use crate::cookie::{SameSiteContext, ServoCookie};
+ use crate::cookie_storage::CookieStorage;
+ use crate::embedder::NetToEmbedderMsg;
+ use crate::fetch::cors_cache::CorsCache;
+@@ -516,13 +516,17 @@ impl ResourceChannelManager {
+             CoreResourceMsg::GetCookieStringForUrl(url, consumer, source) => {
+                 let mut cookie_jar = http_state.cookie_jar.write();
+                 cookie_jar.remove_expired_cookies_for_url(&url);
+-                consumer.send_or_ignore(cookie_jar.cookies_for_url(&url, source));
++                consumer.send_or_ignore(cookie_jar.cookies_for_url(
++                    &url,
++                    source,
++                    SameSiteContext::Unknown,
++                ));
+             },
+             CoreResourceMsg::GetCookiesForUrl(url, consumer, source) => {
+                 let mut cookie_jar = http_state.cookie_jar.write();
+                 cookie_jar.remove_expired_cookies_for_url(&url);
+                 let cookies = cookie_jar
+-                    .cookies_data_for_url(&url, source)
++                    .cookies_data_for_url(&url, source, SameSiteContext::Unknown)
+                     .map(Serde)
+                     .collect();
+                 consumer.send_or_ignore(cookies);
+@@ -551,7 +555,9 @@ impl ResourceChannelManager {
+                 let mut cookie_jar = http_state.cookie_jar.write();
+                 cookie_jar.remove_expired_cookies_for_url(&url);
+                 let cookies: Vec<Cookie<'static>> =
+-                    cookie_jar.cookies_data_for_url(&url, source).collect();
++                    cookie_jar
++                        .cookies_data_for_url(&url, source, SameSiteContext::Unknown)
++                        .collect();
+                 http_state.embedder_proxy.send(
+                     NetToEmbedderMsg::EmbedderCookieOperationResponseWithCookies(
+                         operation_id,
+diff --git a/components/net/tests/cookie.rs b/components/net/tests/cookie.rs
+index 0d2e8919e12..f720b076dad 100644
+--- a/components/net/tests/cookie.rs
++++ b/components/net/tests/cookie.rs
+@@ -4,7 +4,7 @@
+ 
+ use std::time::{Duration, SystemTime};
+ 
+-use net::cookie::ServoCookie;
++use net::cookie::{SameSiteContext, ServoCookie};
+ use net::cookie_storage::CookieStorage;
+ use net_traits::CookieSource;
+ use servo_url::ServoUrl;
+@@ -245,7 +245,9 @@ fn assert_ip_cookie_bucket_collision_eviction(ip_a: &str, ip_b: &str) {
+         add_cookie_to_storage(&mut storage, &ip_b, &format!("b{i}=val{i}"));
+     }
+ 
+-    let cookies_a = storage.cookies_for_url(&ip_a, source).unwrap();
++    let cookies_a = storage
++        .cookies_for_url(&ip_a, source, SameSiteContext::Unknown)
++        .unwrap();
+     assert_eq!(cookies_a.split("; ").count(), 3);
+     for i in 1..=3 {
+         assert!(cookies_a.contains(&format!("a{i}=val{i}")));
+diff --git a/components/net/websocket_loader.rs b/components/net/websocket_loader.rs
+index 909c98f8038..4e3dc2833ce 100644
+--- a/components/net/websocket_loader.rs
++++ b/components/net/websocket_loader.rs
+@@ -39,7 +39,7 @@ use tungstenite::{ClientRequestBuilder, Message};
+ 
+ use crate::async_runtime::spawn_task;
+ use crate::connector::TlsConfig;
+-use crate::cookie::ServoCookie;
++use crate::cookie::{SameSiteContext, ServoCookie};
+ use crate::hosts::replace_host;
+ use crate::http_loader::HttpState;
+ 
+@@ -103,7 +103,11 @@ pub fn create_handshake_request(
+ 
+     let mut cookie_jar = http_state.cookie_jar.write();
+     cookie_jar.remove_expired_cookies_for_url(&request.url);
+-    if let Some(cookie_list) = cookie_jar.cookies_for_url(&request.url, CookieSource::HTTP) {
++    if let Some(cookie_list) = cookie_jar.cookies_for_url(
++        &request.url,
++        CookieSource::HTTP,
++        SameSiteContext::Unknown,
++    ) {
+         headers.insert("Cookie", HeaderValue::from_str(&cookie_list)?);
+     }
+ 
+diff --git a/components/script/dom/webgl/webglrenderingcontext.rs b/components/script/dom/webgl/webglrenderingcontext.rs
+index e6ad0ba78cf..bae724c76c0 100644
+--- a/components/script/dom/webgl/webglrenderingcontext.rs
++++ b/components/script/dom/webgl/webglrenderingcontext.rs
+@@ -2473,7 +2473,9 @@ impl WebGLRenderingContextMethods<crate::DomTypeHolder> for WebGLRenderingContex
+                 return;
+             },
+             constants::RENDERER | constants::VENDOR => {
+-                "Mozilla/Servo".to_jsval(cx, retval);
++                // Report the same generic vendor string that Firefox reports. "Mozilla/Servo"
++                // tells bot checks and site feature tests that this is not a known browser.
++                "Mozilla".to_jsval(cx, retval);
+                 return;
+             },
+             WEBGLDebugRendererInfoConstants::UNMASKED_VENDOR_WEBGL |
+diff --git a/ports/servoshell/Cargo.toml b/ports/servoshell/Cargo.toml
+index e7ef524fb9d..79850482e08 100644
+--- a/ports/servoshell/Cargo.toml
++++ b/ports/servoshell/Cargo.toml
+@@ -30,10 +30,12 @@ image = { workspace = true }
+ winresource = { workspace = true }
+ 
+ [package.metadata.winresource]
+-FileDescription = "ServoShell"
+-LegalCopyright = "Â© The Servo Project Developers"
+-OriginalFilename = "servoshell.exe"
+-ProductName = "ServoShell"
++CompanyName = "Shinobi Browser"
++FileDescription = "Shinobi Browser"
++InternalName = "Shinobi"
++LegalCopyright = "(c) 2026 The Shinobi Browser Authors"
++OriginalFilename = "Shinobi.exe"
++ProductName = "Shinobi Browser"
+ 
+ [features]
+ # Don't add new features to `default` directly. Add to `default_base` instead.
+@@ -169,7 +171,12 @@ signal-hook-registry = { workspace = true }
+ 
+ [target.'cfg(target_os = "windows")'.dependencies]
+ servo = { workspace = true, features = ["no-wgl"] }
+-windows-sys = { workspace = true, features = ["Win32_Graphics_Gdi", "Win32_System_Console"] }
++windows-sys = { workspace = true, features = [
++    "Win32_Foundation",
++    "Win32_Graphics_Gdi",
++    "Win32_System_Console",
++    "Win32_System_Threading",
++] }
+ 
+ [target.'cfg(target_os = "macos")'.dependencies]
+ xattr = "1.7"
+diff --git a/ports/servoshell/build.rs b/ports/servoshell/build.rs
+index d502ee6125e..299fada66c3 100644
+--- a/ports/servoshell/build.rs
++++ b/ports/servoshell/build.rs
+@@ -96,6 +96,14 @@ fn main() -> Result<(), Box<dyn Error>> {
+     }
+ 
+     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")?;
++    // Shinobi: the Windows resource strings (description, product name, original
++    // file name) come from [package.metadata.winresource] in Cargo.toml. Cargo
++    // does not track that table, so without this line a change to it would not
++    // reach the executable on an incremental build.
++    println!(
++        "cargo:rerun-if-changed={}",
++        Path::new(&manifest_dir).join("Cargo.toml").display()
++    );
+     for name in ["HEAD", "refs", "packed-refs"] {
+         let path = Path::new(&manifest_dir)
+             .parent()
+diff --git a/ports/servoshell/desktop/app.rs b/ports/servoshell/desktop/app.rs
+index 45ae22d45e8..ae51d400b15 100644
+--- a/ports/servoshell/desktop/app.rs
++++ b/ports/servoshell/desktop/app.rs
+@@ -27,7 +27,7 @@ use crate::desktop::protocols;
+ use crate::desktop::tracing::trace_winit_event;
+ use crate::parser::get_default_url;
+ use crate::prefs::ServoShellPreferences;
+-use crate::running_app_state::RunningAppState;
++use crate::running_app_state::{RunningAppState, UserInterfaceCommand};
+ #[cfg(feature = "gamepad")]
+ use crate::running_app_state::ServoshellGamepadDelegate;
+ use crate::window::{PlatformWindow, ServoShellWindowId, TopLevelWebViewCreationRequest};
+@@ -47,6 +47,8 @@ pub struct App {
+     waker: Box<dyn EventLoopWaker>,
+     event_loop_proxy: Option<EventLoopProxy<AppEvent>>,
+     initial_url: ServoUrl,
++    /// Tabs from the last run that still need to be opened after the first one.
++    restore_urls: Vec<Url>,
+     t_start: Instant,
+     t: Instant,
+     state: AppState,
+@@ -59,12 +61,26 @@ impl App {
+         servo_shell_preferences: ServoShellPreferences,
+         event_loop: &ServoShellEventLoop,
+     ) -> Self {
+-        let initial_url = get_default_url(
+-            servo_shell_preferences.url.as_deref(),
+-            env::current_dir().unwrap(),
+-            |path| fs::metadata(path).is_ok(),
+-            &servo_shell_preferences,
+-        );
++        // Restore the last session, but only for a normal start: a URL on the
++        // command line, a headless run or WebDriver must always start clean.
++        let restore_urls = if servo_shell_preferences.url.is_none()
++            && !servo_shell_preferences.headless
++            && servo_shell_preferences.webdriver_port.get().is_none()
++        {
++            super::session::load()
++        } else {
++            Vec::new()
++        };
++
++        let initial_url = match restore_urls.first() {
++            Some(url) => ServoUrl::from_url(url.clone()),
++            None => get_default_url(
++                servo_shell_preferences.url.as_deref(),
++                env::current_dir().unwrap(),
++                |path| fs::metadata(path).is_ok(),
++                &servo_shell_preferences,
++            ),
++        };
+ 
+         let t = Instant::now();
+         App {
+@@ -74,6 +90,7 @@ impl App {
+             waker: event_loop.create_event_loop_waker(),
+             event_loop_proxy: event_loop.event_loop_proxy(),
+             initial_url,
++            restore_urls,
+             t_start: t,
+             t,
+             state: AppState::Initializing,
+@@ -143,6 +160,15 @@ impl App {
+             TopLevelWebViewCreationRequest::WithUrl(initial_url),
+         );
+ 
++        // Open the other saved tabs in the window that was just created.
++        if self.restore_urls.len() > 1
++            && let Some(window) = running_state.windows().last().cloned()
++        {
++            for url in self.restore_urls.iter().skip(1) {
++                window.queue_user_interface_command(UserInterfaceCommand::OpenWebView(url.clone()));
++            }
++        }
++
+         self.state = AppState::Running(running_state);
+     }
+ 
+@@ -262,6 +288,21 @@ impl ApplicationHandler<AppEvent> for App {
+         {
+             state.servo.network_manager().store_http_cache_to_disk();
+         }
++
++        // Keep the newest tab list, even if no frame was drawn after the change.
++        if !self.servoshell_preferences.headless &&
++            let AppState::Running(state) | AppState::Teardown(state) = &self.state
++            && let Some(window) = state.windows().last()
++        {
++            let urls: Vec<String> = window
++                .webviews()
++                .iter()
++                .filter_map(|(_, webview)| webview.url())
++                .map(|url| url.to_string())
++                .collect();
++            crate::desktop::session::save(&urls);
++        }
++
+         self.state = AppState::ShuttingDown;
+     }
+ }
+diff --git a/ports/servoshell/desktop/cli.rs b/ports/servoshell/desktop/cli.rs
+index 817ed0dd99d..90248211d65 100644
+--- a/ports/servoshell/desktop/cli.rs
++++ b/ports/servoshell/desktop/cli.rs
+@@ -5,7 +5,9 @@
+ use std::{env, panic};
+ 
+ use crate::desktop::app::App;
++use crate::desktop::bookmark_import;
+ use crate::desktop::event_loop::ServoShellEventLoop;
++use crate::desktop::instance;
+ use crate::panic_hook;
+ use crate::prefs::{ArgumentParsingResult, parse_command_line_arguments};
+ 
+@@ -18,7 +20,14 @@ pub fn main() {
+     panic::set_hook(Box::new(panic_hook::panic_hook));
+ 
+     // Skip the first argument, which is the binary name.
+-    let args: Vec<String> = env::args().skip(1).collect();
++    let mut args: Vec<String> = env::args().skip(1).collect();
++
++    // Shinobi: import bookmarks without a window, then stop. This is also how
++    // the import is checked, since it needs no person at the keyboard.
++    if let Some(source) = bookmark_import::strip_cli_flag(&mut args) {
++        std::process::exit(bookmark_import::run_from_cli(source.as_deref()));
++    }
++
+     let (opts, preferences, servoshell_preferences) = match parse_command_line_arguments(&*args) {
+         #[cfg(not(feature = "multiprocess"))]
+         ArgumentParsingResult::ContentProcess(_) => {
+@@ -42,6 +51,16 @@ pub fn main() {
+ 
+     crate::init_tracing(servoshell_preferences.tracing_filter.as_deref());
+ 
++    // Shinobi: one window per user session. A second start would share the
++    // profile folder and could overwrite the session file of the first one.
++    // Headless runs and WebDriver are exempt, since tests start many copies.
++    let needs_window =
++        !servoshell_preferences.headless && servoshell_preferences.webdriver_port.get().is_none();
++    if needs_window && !instance::acquire() {
++        eprintln!("Shinobi is already running. Close the other window, then start again.");
++        return;
++    }
++
+     let clean_shutdown = servoshell_preferences.clean_shutdown;
+     let event_loop = match servoshell_preferences.headless {
+         true => ServoShellEventLoop::headless(),
+diff --git a/ports/servoshell/desktop/download.rs b/ports/servoshell/desktop/download.rs
+index 034b1b8902e..c0b678a2e47 100644
+--- a/ports/servoshell/desktop/download.rs
++++ b/ports/servoshell/desktop/download.rs
+@@ -68,7 +68,7 @@ impl DownloadDialog {
+                     let mut dialog = AsyncFileDialog::new()
+                         .set_parent(window)
+                         .set_file_name(suggested_filename(&pending.response));
+-                    if let Some(downloads) = dirs::download_dir() {
++                    if let Some(downloads) = crate::desktop::settings::download_directory() {
+                         dialog = dialog.set_directory(downloads);
+                     }
+                     let future = dialog.save_file();
+diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
+index 84b466f2d34..147fbd7babe 100644
+--- a/ports/servoshell/desktop/gui.rs
++++ b/ports/servoshell/desktop/gui.rs
+@@ -58,7 +58,9 @@ use winit::window::Window;
+ 
+ use crate::desktop::event_loop::AppEvent;
+ use crate::desktop::headed_window::{self, TOOLTIP_DELAY};
++use crate::desktop::settings::{self, SearchEngine, Settings};
+ use crate::desktop::webview_widget::WebViewWidget;
++use crate::desktop::xray;
+ use crate::running_app_state::{RunningAppState, UserInterfaceCommand};
+ use crate::window::{ServoShellWindow, TopLevelWebViewCreationRequest};
+ 
+@@ -87,6 +89,25 @@ pub struct Gui {
+     /// Persistent bookmarks shown in Shinobi's native bookmarks bar.
+     bookmarks: Vec<Bookmark>,
+ 
++    /// User quick links shown in the QUICK ACCESS row of Shinobi's new-tab page.
++    quick_links: Vec<Bookmark>,
++
++    /// Draft title of a new quick link on the new-tab page.
++    quick_link_title: String,
++
++    /// Draft address of a new quick link on the new-tab page.
++    quick_link_url: String,
++
++    /// Whether the new-tab quick link form is open.
++    quick_link_form_open: bool,
++
++    /// Result of the last bookmark import, shown until the user closes it.
++    import_message: Option<String>,
++
++    /// The address that last failed to load, so the offline page is shown once
++    /// and not on every frame.
++    last_failed_url: Option<String>,
++
+     /// Search text shown on Shinobi's native new-tab page.
+     newtab_search: String,
+ 
+@@ -112,6 +133,21 @@ pub struct Gui {
+     /// Files already present when Shinobi starts; these are not session downloads.
+     downloads_existing_at_launch: HashSet<std::path::PathBuf>,
+ 
++    /// Tab addresses last written to the session file, used to avoid needless writes.
++    saved_session_urls: Vec<String>,
++
++    /// Shinobi settings: home page, search engine and download folder.
++    settings: Settings,
++
++    /// Whether the native settings window is open.
++    settings_open: bool,
++
++    /// Whether the "clear browsing data" action waits for confirmation.
++    confirm_clear_data: bool,
++
++    /// Downloads hidden from the pane by the user.
++    hidden_downloads: HashSet<std::path::PathBuf>,
++
+     /// Whether the location has been edited by the user without clicking Go.
+     location_dirty: bool,
+ 
+@@ -408,12 +444,21 @@ impl Gui {
+             });
+         });
+ 
++        let settings = Settings::load();
++        settings::set_search_template(settings.search_template());
++
+         Self {
+             rendering_context,
+             context,
+             toolbar_height: Default::default(),
+             location: initial_url.to_string(),
+             bookmarks: Self::load_bookmarks(),
++            quick_links: Self::load_quick_links(),
++            quick_link_title: String::new(),
++            quick_link_url: String::new(),
++            quick_link_form_open: false,
++            import_message: None,
++            last_failed_url: None,
+             newtab_search: String::new(),
+             shinobi_logo,
+             shinobi_wordmark,
+@@ -423,6 +468,11 @@ impl Gui {
+             downloads_open: false,
+             downloads_search: String::new(),
+             downloads_existing_at_launch: Self::snapshot_downloads_directory(),
++            saved_session_urls: Vec::new(),
++            settings,
++            settings_open: false,
++            confirm_clear_data: false,
++            hidden_downloads: HashSet::new(),
+ 
+             location_dirty: false,
+             load_status: LoadStatus::Complete,
+@@ -470,10 +520,11 @@ impl Gui {
+     }
+ 
+ 
+-    /// Snapshot the system Downloads directory once at startup. The pane then
++
++    /// Snapshot the downloads directory once at startup. The pane then
+     /// excludes pre-existing files instead of presenting the whole directory.
+     fn snapshot_downloads_directory() -> HashSet<std::path::PathBuf> {
+-        let Some(directory) = dirs::download_dir() else {
++        let Some(directory) = settings::download_directory() else {
+             return HashSet::new();
+         };
+         match fs::read_dir(directory) {
+@@ -510,20 +561,72 @@ impl Gui {
+         }
+     }
+ 
+-    fn bookmark_storage_path() -> Option<std::path::PathBuf> {
++    /// Remove history, cookies, site storage and the HTTP cache for all sites.
++    fn clear_browsing_data(state: &RunningAppState) {
++        state.history_entries.borrow_mut().clear();
++        state.servo.network_manager().clear_cache();
++        let manager = state.servo().site_data_manager();
++        manager.clear_cookies(None);
++        let storage_types = servo::StorageType::Local | servo::StorageType::Session;
++        let site_data = manager.site_data(storage_types);
++        let sites = site_data
++            .iter()
++            .map(|site| site.name())
++            .collect::<Vec<_>>();
++        let site_refs = sites.iter().map(String::as_str).collect::<Vec<_>>();
++        manager.clear_site_data(&site_refs, storage_types);
++    }
++
++    /// Show a file in the system file manager, with the file selected.
++    fn show_in_folder(path: &Path) {
++        #[cfg(target_os = "windows")]
++        let result = Command::new("explorer.exe")
++            .arg(format!("/select,{}", path.display()))
++            .spawn();
++
++        #[cfg(target_os = "macos")]
++        let result = Command::new("open").arg("-R").arg(path).spawn();
++
++        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++        let result = Command::new("xdg-open")
++            .arg(path.parent().unwrap_or(path))
++            .spawn();
++
++        if let Err(error) = result {
++            warn!("Could not show {} in the folder: {error}", path.display());
++        }
++    }
++
++    fn storage_path(file_name: &str) -> Option<std::path::PathBuf> {
+         if let Some(app_data) = std::env::var_os("APPDATA") {
+-            return Some(std::path::PathBuf::from(app_data).join("Shinobi").join("bookmarks.tsv"));
++            return Some(std::path::PathBuf::from(app_data).join("Shinobi").join(file_name));
+         }
+         std::env::var_os("HOME").map(|home| {
+             std::path::PathBuf::from(home)
+                 .join(".config")
+                 .join("Shinobi")
+-                .join("bookmarks.tsv")
++                .join(file_name)
+         })
+     }
+ 
++    fn bookmark_storage_path() -> Option<std::path::PathBuf> {
++        Self::storage_path("bookmarks.tsv")
++    }
++
++    fn quick_link_storage_path() -> Option<std::path::PathBuf> {
++        Self::storage_path("quicklinks.tsv")
++    }
++
+     fn load_bookmarks() -> Vec<Bookmark> {
+-        let Some(path) = Self::bookmark_storage_path() else {
++        Self::load_links(Self::bookmark_storage_path())
++    }
++
++    fn load_quick_links() -> Vec<Bookmark> {
++        Self::load_links(Self::quick_link_storage_path())
++    }
++
++    fn load_links(path: Option<std::path::PathBuf>) -> Vec<Bookmark> {
++        let Some(path) = path else {
+             return Vec::new();
+         };
+         let Ok(contents) = std::fs::read_to_string(path) else {
+@@ -552,8 +655,20 @@ impl Gui {
+     }
+ 
+     fn save_bookmarks(bookmarks: &[Bookmark]) {
+-        let Some(path) = Self::bookmark_storage_path() else {
+-            warn!("Could not determine a Shinobi bookmarks storage directory.");
++        Self::save_links(Self::bookmark_storage_path(), bookmarks, "bookmarks");
++    }
++
++    fn save_quick_links(quick_links: &[Bookmark]) {
++        Self::save_links(Self::quick_link_storage_path(), quick_links, "quick links");
++    }
++
++    fn save_links(
++        path: Option<std::path::PathBuf>,
++        bookmarks: &[Bookmark],
++        what: &str,
++    ) {
++        let Some(path) = path else {
++            warn!("Could not determine a Shinobi {what} storage directory.");
+             return;
+         };
+         let Some(parent) = path.parent() else {
+@@ -572,7 +687,7 @@ impl Gui {
+             })
+             .collect::<String>();
+         if let Err(error) = std::fs::write(path, contents) {
+-            warn!("Could not save Shinobi bookmarks: {error}");
++            warn!("Could not save Shinobi {what}: {error}");
+         }
+     }
+ 
+@@ -785,6 +900,10 @@ impl Gui {
+             location,
+             location_dirty,
+             bookmarks,
++            quick_links,
++            quick_link_title,
++            quick_link_url,
++            quick_link_form_open,
+             favicon_textures,
+             newtab_search,
+             shinobi_logo,
+@@ -795,11 +914,29 @@ impl Gui {
+             downloads_open,
+             downloads_search,
+             downloads_existing_at_launch,
++            saved_session_urls,
++            settings,
++            settings_open,
++            confirm_clear_data,
++            hidden_downloads,
+ 
+             ..
+         } = self;
+ 
+         let winit_window = headed_window.winit_window();
++
++        // Remember the open tabs, so a restart or a crash brings them back.
++        let open_urls: Vec<String> = window
++            .webviews()
++            .iter()
++            .filter_map(|(_, webview)| webview.url())
++            .map(|url| url.to_string())
++            .collect();
++        if *saved_session_urls != open_urls {
++            crate::desktop::session::save(&open_urls);
++            *saved_session_urls = open_urls;
++        }
++
+         context.run(winit_window, |ctx| {
+             load_pending_favicons(ctx, window, favicon_textures);
+ 
+@@ -817,6 +954,14 @@ impl Gui {
+                         |ui| {
+                             // Shinobi keyboard shortcuts. Navigation remains in Servo's
+                             // existing WebView command path.
++                            // Reopen the last closed tab. Checked first, because
++                            // Ctrl+T alone must not also fire.
++                            if ui.input_mut(|input| {
++                                input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::T)
++                            }) {
++                                window
++                                    .queue_user_interface_command(UserInterfaceCommand::ReopenClosedTab);
++                            }
+                             if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::T)) {
+                                 window.queue_user_interface_command(UserInterfaceCommand::NewWebView);
+                             }
+@@ -849,7 +994,7 @@ impl Gui {
+                                 *location_dirty = false;
+                                 window.queue_user_interface_command(UserInterfaceCommand::Forward);
+                             }
+-                            ui.menu_button("☰", |ui| {
++                            let main_menu = ui.menu_button("☰", |ui| {
+                                 ui.set_min_width(210.0);
+                                 ui.heading("Shinobi Browser");
+                                 ui.separator();
+@@ -867,7 +1012,7 @@ impl Gui {
+                                 }
+                                 if ui.button("Home").clicked() {
+                                     window.queue_user_interface_command(UserInterfaceCommand::Go(
+-                                        "https://shinobi-browser.pages.dev".into(),
++                                        settings.home_url().to_owned(),
+                                     ));
+                                     ui.close();
+                                 }
+@@ -887,16 +1032,28 @@ impl Gui {
+                                     window.queue_user_interface_command(UserInterfaceCommand::Reload);
+                                     ui.close();
+                                 }
++                                if ui.button("Import bookmarks\u{2026}").clicked() {
++                                    let message =
++                                        match crate::desktop::bookmark_import::import_detected() {
++                                            Ok(report) => {
++                                                *bookmarks = Self::load_bookmarks();
++                                                report.summary()
++                                            },
++                                            Err(error) => error,
++                                        };
++                                    let line = format!("Shinobi: bookmark import: {message}");
++                                    info!("{line}");
++                                    // The console is gone in a windowed run, so keep a copy.
++                                    crate::desktop::event_log::record(&line);
++                                    self.import_message = Some(message);
++                                    ui.close();
++                                }
+                                 if ui.button("Clear browsing data").clicked() {
+-                                    state.history_entries.borrow_mut().clear();
+-                                    state.servo.network_manager().clear_cache();
+-                                    let manager = state.servo().site_data_manager();
+-                                    manager.clear_cookies(None);
+-                                    let storage_types = servo::StorageType::Local | servo::StorageType::Session;
+-                                    let site_data = manager.site_data(storage_types);
+-                                    let sites = site_data.iter().map(|site| site.name()).collect::<Vec<_>>();
+-                                    let site_refs = sites.iter().map(String::as_str).collect::<Vec<_>>();
+-                                    manager.clear_site_data(&site_refs, storage_types);
++                                    Self::clear_browsing_data(state);
++                                    ui.close();
++                                }
++                                if ui.button("Settings").clicked() {
++                                    *settings_open = true;
+                                     ui.close();
+                                 }
+                                 if let Some(webview) = window.active_webview()
+@@ -908,12 +1065,18 @@ impl Gui {
+                                     ui.close();
+                                 }
+                             });
++                            // The ☰ glyph does not read as a name for accessibility tools.
++                            main_menu.response.widget_info(|| {
++                                let mut info = WidgetInfo::new(Role::Button);
++                                info.label = Some("Menu".to_owned());
++                                info
++                            });
+                             ui.add_space(8.0);
+                             let home_button = Gui::home_icon_button(ui, home_icon);
+                             if home_button.clicked() {
+                                 *location_dirty = false;
+                                 window.queue_user_interface_command(UserInterfaceCommand::Go(
+-                                    "https://shinobi-browser.pages.dev".into(),
++                                    settings.home_url().to_owned(),
+                                 ));
+                             }
+                             if let Some(webview) = window.active_webview() {
+@@ -921,13 +1084,21 @@ impl Gui {
+                                     if matches!(url.scheme(), "http" | "https") {
+                                         let address = url.to_string();
+                                         let already_saved = bookmarks.iter().any(|item| item.url == address);
++                                        let bookmark_label = if already_saved {
++                                            "Remove bookmark"
++                                        } else {
++                                            "Bookmark this page"
++                                        };
+                                         let button = ui
+                                             .add(Gui::toolbar_button(if already_saved { "★" } else { "☆" }))
+-                                            .on_hover_text(if already_saved {
+-                                                "Remove bookmark"
+-                                            } else {
+-                                                "Bookmark this page"
+-                                            });
++                                            .on_hover_text(bookmark_label);
++                                        // Give the star a name for accessibility tools,
++                                        // since the glyph alone reads as an unknown symbol.
++                                        button.widget_info(|| {
++                                            let mut info = WidgetInfo::new(Role::Button);
++                                            info.label = Some(bookmark_label.to_owned());
++                                            info
++                                        });
+                                         if button.clicked() {
+                                             if already_saved {
+                                                 bookmarks.retain(|item| item.url != address);
+@@ -1036,6 +1207,51 @@ impl Gui {
+                                         *history_open = false;
+                                     }
+ 
++                                    // Shinobi Network X-Ray pill: live request count for
++                                    // this tab, and one click to stop third-party loads.
++                                    if let Some(webview) = window.active_webview() {
++                                        let counts = xray::counts(webview.id());
++                                        let blocking = xray::block_third_party();
++                                        let label = if blocking {
++                                            format!(
++                                                "{} req · {} blocked",
++                                                counts.requests, counts.blocked
++                                            )
++                                        } else {
++                                            format!(
++                                                "{} req · {} 3rd-party",
++                                                counts.requests, counts.third_party
++                                            )
++                                        };
++                                        let hover = if blocking {
++                                            "Third-party loads are blocked. Click to allow them again."
++                                        } else {
++                                            "Click to block third-party loads before they run."
++                                        };
++                                        let pill = ui
++                                            .add_sized(
++                                                [146.0, 22.0],
++                                                egui::Button::new(
++                                                    egui::RichText::new(label).size(11.0),
++                                                )
++                                                .fill(if blocking {
++                                                    egui::Color32::from_rgb(120, 46, 32)
++                                                } else {
++                                                    egui::Color32::from_rgb(30, 31, 37)
++                                                }),
++                                            )
++                                            .on_hover_text(hover);
++                                        pill.widget_info(|| {
++                                            let mut info = WidgetInfo::new(Role::Button);
++                                            info.label = Some("Network X-Ray".to_owned());
++                                            info
++                                        });
++                                        if pill.clicked() {
++                                            xray::set_block_third_party(!blocking);
++                                        }
++                                        ui.add_space(6.0);
++                                    }
++
+                                     let location_id = egui::Id::unique("location_input");
+                                     let location_field = ui.add_sized(
+                                         ui.available_size(),
+@@ -1043,6 +1259,13 @@ impl Gui {
+                                             .id(location_id)
+                                             .hint_text("Search or enter address"),
+                                     );
++                                    // A name for the field, so accessibility tools can
++                                    // find it: the hint text alone is not a node name.
++                                    location_field.widget_info(|| {
++                                        let mut info = WidgetInfo::new(Role::TextInput);
++                                        info.label = Some("Address".to_owned());
++                                        info
++                                    });
+ 
+                                     if location_field.changed() {
+                                         *location_dirty = true;
+@@ -1264,6 +1487,7 @@ impl Gui {
+                 if clear_current_history {
+                     if let Some(webview_id) = active_history_id {
+                         state.history_entries.borrow_mut().remove(&webview_id);
++                        xray::forget(webview_id);
+                     }
+                 }
+             }
+@@ -1273,6 +1497,7 @@ impl Gui {
+             if *downloads_open {
+                 let mut open_download: Option<std::path::PathBuf> = None;
+                 let mut show_download: Option<std::path::PathBuf> = None;
++                let mut remove_download: Option<std::path::PathBuf> = None;
+ 
+                 egui::Panel::left("shinobi-downloads")
+                     .resizable(true)
+@@ -1282,7 +1507,7 @@ impl Gui {
+                         ui.horizontal(|ui| {
+                             ui.heading("Downloads");
+                             if ui.small_button("Folder").on_hover_text("Open downloads folder").clicked() {
+-                                if let Some(directory) = dirs::download_dir() {
++                                if let Some(directory) = settings.download_directory() {
+                                     open_download = Some(directory);
+                                 }
+                             }
+@@ -1298,14 +1523,18 @@ impl Gui {
+                         );
+                         ui.separator();
+ 
+-                        if let Some(directory) = dirs::download_dir() {
++                        if let Some(directory) = settings.download_directory() {
+                             if directory.is_dir() {
+                                 let query = downloads_search.trim().to_lowercase();
+ 
+                                 let mut entries = match fs::read_dir(&directory) {
+                                     Ok(entries) => entries
+                                         .filter_map(Result::ok)
+-                                        .filter(|entry| !downloads_existing_at_launch.contains(&entry.path()))
++                                        .filter(|entry| {
++                                            let path = entry.path();
++                                            !downloads_existing_at_launch.contains(&path)
++                                                && !hidden_downloads.contains(&path)
++                                        })
+                                         .collect::<Vec<_>>(),
+                                     Err(_) => Vec::new(),
+                                 };
+@@ -1381,11 +1610,21 @@ impl Gui {
+                                                         open_download = Some(path.clone());
+                                                     }
+ 
+-                                                    if !is_directory
+-                                                        && ui.small_button("Show").on_hover_text("Show in folder").clicked()
++                                                    if ui
++                                                        .small_button("Show")
++                                                        .on_hover_text("Show in folder")
++                                                        .clicked()
+                                                     {
+                                                         show_download = Some(path.clone());
+                                                     }
++
++                                                    if ui
++                                                        .small_button("Remove")
++                                                        .on_hover_text("Remove from the list")
++                                                        .clicked()
++                                                    {
++                                                        remove_download = Some(path.clone());
++                                                    }
+                                                 });
+                                                 ui.separator();
+                                             }
+@@ -1404,9 +1643,98 @@ impl Gui {
+                 }
+ 
+                 if let Some(path) = show_download {
+-                    if let Some(parent) = path.parent() {
+-                        Self::open_download_path(parent);
+-                    }
++                    Self::show_in_folder(&path);
++                }
++
++                if let Some(path) = remove_download {
++                    hidden_downloads.insert(path);
++                }
++            }
++
++            // Shinobi's native settings window. It changes browser settings only,
++            // not the engine preferences.
++            if *settings_open {
++                let mut open = true;
++                let mut changed = false;
++                egui::Window::new("Settings")
++                    .open(&mut open)
++                    .resizable(false)
++                    .collapsible(false)
++                    .default_width(460.0)
++                    .show(ctx, |ui| {
++                        ui.label("Home page");
++                        changed |= ui
++                            .add(
++                                egui::TextEdit::singleline(&mut settings.home_url)
++                                    .hint_text(settings::DEFAULT_HOME_URL)
++                                    .desired_width(f32::INFINITY),
++                            )
++                            .changed();
++                        ui.small(format!("Default: {}", settings::DEFAULT_HOME_URL));
++
++                        ui.add_space(10.0);
++                        egui::ComboBox::from_label("Search engine")
++                            .selected_text(settings.search_engine.title())
++                            .show_ui(ui, |ui| {
++                                for engine in SearchEngine::ALL {
++                                    if ui
++                                        .selectable_value(
++                                            &mut settings.search_engine,
++                                            engine,
++                                            engine.title(),
++                                        )
++                                        .clicked()
++                                    {
++                                        changed = true;
++                                    }
++                                }
++                            });
++
++                        ui.add_space(10.0);
++                        ui.label("Download folder");
++                        changed |= ui
++                            .add(
++                                egui::TextEdit::singleline(&mut settings.download_directory)
++                                    .hint_text("System Downloads folder")
++                                    .desired_width(f32::INFINITY),
++                            )
++                            .changed();
++                        ui.small("Leave empty to use the system Downloads folder.");
++
++                        ui.add_space(12.0);
++                        ui.separator();
++                        ui.add_space(6.0);
++                        if !*confirm_clear_data {
++                            if ui.button("Clear browsing data").clicked() {
++                                *confirm_clear_data = true;
++                            }
++                        } else {
++                            ui.label(
++                                "Remove history, cookies, site storage and the cache for all sites?",
++                            );
++                            ui.horizontal(|ui| {
++                                if ui.button("Yes, clear everything").clicked() {
++                                    Self::clear_browsing_data(state);
++                                    *confirm_clear_data = false;
++                                }
++                                if ui.button("Cancel").clicked() {
++                                    *confirm_clear_data = false;
++                                }
++                            });
++                        }
++
++                        ui.add_space(10.0);
++                        if ui.button("Done").clicked() {
++                            *settings_open = false;
++                        }
++                    });
++
++                if changed {
++                    settings.save();
++                    settings::set_search_template(settings.search_template());
++                }
++                if !open {
++                    *settings_open = false;
+                 }
+             }
+ 
+@@ -1464,10 +1792,20 @@ impl Gui {
+             // Render the Shinobi start surface above Servo's internal new-tab document.
+             // WebViewWidget remains registered for Servo lifecycle and AccessKit; the
+             // foreground egui Area is what users see and interact with.
+-            let is_shinobi_newtab = active_webview
++            let page_url = active_webview.as_ref().and_then(|webview| webview.url());
++            let is_shinobi_newtab = page_url
+                 .as_ref()
+-                .and_then(|webview| webview.url())
+                 .is_some_and(|url| url.as_str().trim_end_matches('/') == "servo:newtab");
++            // A tab that has no page yet shows the new-tab colour, not whatever the
++            // compositor drew last.
++            let is_blank_page = page_url.is_none();
++            if is_blank_page && !is_shinobi_newtab {
++                ctx.layer_painter(LayerId::background()).rect_filled(
++                    webview_rect,
++                    0.0,
++                    egui::Color32::from_rgb(17, 18, 22),
++                );
++            }
+ 
+             if is_shinobi_newtab {
+                 egui::Area::new(egui::Id::new("shinobi-native-new-tab"))
+@@ -1566,17 +1904,33 @@ impl Gui {
+                                             .color(egui::Color32::from_rgb(119, 124, 137)),
+                                     );
+                                     ui.add_space(12.0);
++                                    if quick_links.is_empty() {
++                                        ui.label(
++                                            egui::RichText::new(
++                                                "No quick links yet. Use the + Add tile to make one.",
++                                            )
++                                            .size(12.0)
++                                            .color(egui::Color32::from_rgb(145, 149, 160)),
++                                        );
++                                        ui.add_space(12.0);
++                                    }
++
++                                    // Quick links are user made. Right click a tile to remove it.
++                                    let mut open_link: Option<String> = None;
++                                    let mut remove_link: Option<usize> = None;
++                                    let mut open_add_form = false;
++                                    let tile_spacing = 12.0;
++                                    let tile_count = quick_links.len() + 1;
++                                    let tiles_width = tile_count as f32 * 124.0
++                                        + (tile_count as f32 - 1.0) * tile_spacing;
+                                     ui.horizontal(|ui| {
+-                                        ui.spacing_mut().item_spacing.x = 12.0;
+-                                        // Three evenly sized shortcut tiles, centered under search.
+-                                        ui.add_space((ui.available_width() - 396.0).max(0.0) * 0.5);
+-                                        for (label, url) in [
+-                                            ("Shinobi", "https://shinobi-browser.pages.dev"),
+-                                            ("GitHub", "https://github.com/bernum176/shinobi-browser"),
+-                                            ("Servo", "https://servo.org"),
+-                                        ] {
++                                        ui.spacing_mut().item_spacing.x = tile_spacing;
++                                        ui.add_space(
++                                            (ui.available_width() - tiles_width).max(0.0) * 0.5,
++                                        );
++                                        for (index, link) in quick_links.iter().enumerate() {
+                                             let button = egui::Button::new(
+-                                                egui::RichText::new(label)
++                                                egui::RichText::new(link.title.as_str())
+                                                     .size(14.0)
+                                                     .strong()
+                                                     .color(egui::Color32::from_rgb(226, 228, 233)),
+@@ -1586,13 +1940,120 @@ impl Gui {
+                                                 1.0,
+                                                 egui::Color32::from_rgb(65, 69, 80),
+                                             ));
+-                                            if ui.add_sized([124.0, 42.0], button).clicked() {
+-                                                window.queue_user_interface_command(
+-                                                    UserInterfaceCommand::Go(url.to_owned()),
+-                                                );
++                                            let response = ui
++                                                .add_sized([124.0, 42.0], button)
++                                                .on_hover_text(link.url.as_str());
++                                            if response.clicked() {
++                                                open_link = Some(link.url.clone());
+                                             }
++                                            response.context_menu(|ui| {
++                                                if ui.button("Remove").clicked() {
++                                                    remove_link = Some(index);
++                                                    ui.close();
++                                                }
++                                            });
++                                        }
++                                        let add_button = egui::Button::new(
++                                            egui::RichText::new("+ Add")
++                                                .size(14.0)
++                                                .strong()
++                                                .color(egui::Color32::from_rgb(226, 228, 233)),
++                                        )
++                                        .fill(egui::Color32::from_rgb(24, 26, 31))
++                                        .stroke(egui::Stroke::new(
++                                            1.0,
++                                            egui::Color32::from_rgb(65, 69, 80),
++                                        ));
++                                        if ui.add_sized([124.0, 42.0], add_button).clicked() {
++                                            open_add_form = true;
+                                         }
+                                     });
++
++                                    if let Some(index) = remove_link {
++                                        quick_links.remove(index);
++                                        Self::save_quick_links(quick_links);
++                                    }
++                                    if open_add_form {
++                                        *quick_link_form_open = true;
++                                    }
++                                    if let Some(url) = open_link {
++                                        window.queue_user_interface_command(
++                                            UserInterfaceCommand::Go(url),
++                                        );
++                                    }
++
++                                    if *quick_link_form_open {
++                                        ui.add_space(12.0);
++                                        let mut add_link = false;
++                                        let mut cancel_form = false;
++                                        ui.horizontal(|ui| {
++                                            ui.add_space(
++                                                (ui.available_width() - 520.0).max(0.0) * 0.5,
++                                            );
++                                            ui.add_sized(
++                                                [150.0, 32.0],
++                                                egui::TextEdit::singleline(quick_link_title)
++                                                    .hint_text("Name"),
++                                            );
++                                            let url_field = ui.add_sized(
++                                                [250.0, 32.0],
++                                                egui::TextEdit::singleline(quick_link_url)
++                                                    .hint_text("Address, for example example.com"),
++                                            );
++                                            if url_field.lost_focus()
++                                                && ui.input(|input| input.key_pressed(Key::Enter))
++                                            {
++                                                add_link = true;
++                                            }
++                                            if ui
++                                                .add_sized([60.0, 32.0], egui::Button::new("Add"))
++                                                .clicked()
++                                            {
++                                                add_link = true;
++                                            }
++                                            if ui
++                                                .add_sized([70.0, 32.0], egui::Button::new("Cancel"))
++                                                .clicked()
++                                            {
++                                                cancel_form = true;
++                                            }
++                                        });
++                                        if add_link {
++                                            let raw = quick_link_url.trim();
++                                            if !raw.is_empty() {
++                                                let address = if raw.contains("://") {
++                                                    raw.to_owned()
++                                                } else {
++                                                    format!("https://{raw}")
++                                                };
++                                                if let Ok(parsed) = Url::parse(&address) &&
++                                                    matches!(parsed.scheme(), "http" | "https")
++                                                {
++                                                    let title = if quick_link_title.trim().is_empty() {
++                                                        parsed
++                                                            .host_str()
++                                                            .unwrap_or(address.as_str())
++                                                            .to_owned()
++                                                    } else {
++                                                        quick_link_title.trim().to_owned()
++                                                    };
++                                                    quick_links.push(Bookmark {
++                                                        title,
++                                                        url: parsed.to_string(),
++                                                    });
++                                                    Self::save_quick_links(quick_links);
++                                                    quick_link_title.clear();
++                                                    quick_link_url.clear();
++                                                    *quick_link_form_open = false;
++                                                }
++                                            }
++                                        }
++                                        if cancel_form {
++                                            quick_link_title.clear();
++                                            quick_link_url.clear();
++                                            *quick_link_form_open = false;
++                                        }
++                                    }
+                                 });
+                             });
+                     });
+@@ -1630,9 +2091,31 @@ impl Gui {
+                 .show(|ui| ui.add(Label::new(tooltip.text.clone()).extend()));
+             }
+ 
++            // The outcome of the last bookmark import, over the page until closed.
++            // This must be drawn inside the egui pass, or its button never gets clicks.
++            if let Some(message) = self.import_message.clone() {
++                let mut closed = false;
++                egui::Window::new("Import bookmarks")
++                    .collapsible(false)
++                    .resizable(false)
++                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
++                    .show(ctx, |ui| {
++                        ui.label(message);
++                        closed = ui.button("Close").clicked();
++                    });
++                if closed {
++                    self.import_message = None;
++                }
++            }
++
+             window.repaint_webviews();
+ 
+-            if let Some(render_to_parent) = rendering_context.render_to_parent_callback() {
++            // On the native new tab, do not composite Servo's own new-tab document.
++            // Compositing it first is what made Servo's page flash before Shinobi's page
++            // appeared on top.
++            if !(is_shinobi_newtab || is_blank_page) &&
++                let Some(render_to_parent) = rendering_context.render_to_parent_callback()
++            {
+                 ctx.layer_painter(LayerId::background()).add(PaintCallback {
+                     rect: webview_rect,
+                     callback: Arc::new(CallbackFn::new(move |info, painter| {
+@@ -1726,6 +2209,33 @@ impl Gui {
+             self.location_dirty = false;
+         }
+ 
++        // Shinobi: Servo answers a failed navigation (unknown host, refused
++        // connection, no route) with its own document, whose title is
++        // "Error loading page". That title is the signal this Servo revision
++        // gives the embedder, so use it: replace the document with Shinobi's
++        // own page, which can try the same address again.
++        if self.load_status == LoadStatus::Complete {
++            if let Some(webview) = window.active_webview()
++                && webview.page_title().as_deref()
++                    == Some(crate::desktop::offline::SERVO_ERROR_PAGE_TITLE)
++                && let Some(failed) = webview.url()
++                && failed.scheme() != "servo"
++            {
++                let failed = failed.to_string();
++                if self.last_failed_url.as_deref() != Some(failed.as_str()) {
++                    self.last_failed_url = Some(failed.clone());
++                    info!(
++                        "Shinobi: navigation to {failed} failed; showing the Shinobi offline page"
++                    );
++                    window.queue_user_interface_command(UserInterfaceCommand::Go(
++                        crate::desktop::offline::url_for(&failed),
++                    ));
++                }
++            }
++        } else {
++            self.last_failed_url = None;
++        }
++
+         status_changed
+     }
+ 
+diff --git a/ports/servoshell/desktop/headed_window.rs b/ports/servoshell/desktop/headed_window.rs
+index 791961a388c..742ae4c0dd7 100644
+--- a/ports/servoshell/desktop/headed_window.rs
++++ b/ports/servoshell/desktop/headed_window.rs
+@@ -934,6 +934,14 @@ impl PlatformWindow for HeadedWindow {
+         let title = window
+             .active_webview()
+             .and_then(|webview| {
++                // The new-tab page is Servo's own resource page, and its title
++                // says "Servo - New Tab". A Shinobi window must not show that.
++                if webview
++                    .url()
++                    .is_some_and(|url| url.scheme() == "servo" && url.path() == "newtab")
++                {
++                    return Some(INITIAL_WINDOW_TITLE.to_string());
++                }
+                 webview
+                     .page_title()
+                     .filter(|title| !title.is_empty())
+diff --git a/ports/servoshell/desktop/mod.rs b/ports/servoshell/desktop/mod.rs
+index b2214dc5bca..f764cbe8753 100644
+--- a/ports/servoshell/desktop/mod.rs
++++ b/ports/servoshell/desktop/mod.rs
+@@ -6,9 +6,11 @@
+ 
+ mod accelerated_gl_media;
+ pub(crate) mod app;
++pub(crate) mod bookmark_import;
+ pub(crate) mod cli;
+ pub(crate) mod dialog;
+ mod download;
++pub(crate) mod event_log;
+ pub(crate) mod event_loop;
+ #[cfg(feature = "gamepad")]
+ pub(crate) mod gamepad;
+@@ -16,9 +18,14 @@ pub mod geometry;
+ mod gui;
+ pub(crate) mod headed_window;
+ mod headless_window;
++pub(crate) mod instance;
+ mod keyutils;
++pub(crate) mod offline;
+ mod protocols;
++pub(crate) mod session;
++pub(crate) mod settings;
+ mod tracing;
+ mod webview_widget;
++pub(crate) mod xray;
+ #[cfg(feature = "webxr")]
+ mod webxr;
+diff --git a/ports/servoshell/desktop/protocols/servo.rs b/ports/servoshell/desktop/protocols/servo.rs
+index 7fc4d01e497..8a9993143a6 100644
+--- a/ports/servoshell/desktop/protocols/servo.rs
++++ b/ports/servoshell/desktop/protocols/servo.rs
+@@ -8,6 +8,7 @@
+ //! - servo:experimental-preferences
+ //! - servo:config
+ //! - servo:newtab
++//! - servo:offline?url=<address> (Shinobi's page for a failed navigation)
+ //! - servo:preferences
+ 
+ use std::future::Future;
+@@ -71,6 +72,16 @@ impl ProtocolHandler for ServoProtocolHandler {
+                 "/license.html",
+             ),
+ 
++            // Shinobi's page for a navigation that produced no usable page.
++            "offline" => {
++                let failed = crate::desktop::offline::failed_address_from(url.query())
++                    .unwrap_or_else(|| "about:blank".to_owned());
++                crate::desktop::offline::response_html(
++                    request,
++                    crate::desktop::offline::page_html(&failed),
++                )
++            }
++
+             "experimental-preferences" => {
+                 let pref_list = EXPERIMENTAL_PREFS
+                     .iter()
+diff --git a/ports/servoshell/platform/windows/servoshell.exe.manifest b/ports/servoshell/platform/windows/servoshell.exe.manifest
+index 6ac6e691ecf..5586f5cff31 100644
+--- a/ports/servoshell/platform/windows/servoshell.exe.manifest
++++ b/ports/servoshell/platform/windows/servoshell.exe.manifest
+@@ -3,7 +3,7 @@
+           manifestVersion="1.0"
+           xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
+   <assemblyIdentity type="win32"
+-                    name="servo.ServoShell"
++                    name="shinobi.Shinobi"
+                     version="0.9.0.0"/>
+ 
+   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+diff --git a/ports/servoshell/prefs.rs b/ports/servoshell/prefs.rs
+index af4676ac283..a2eefc935f5 100644
+--- a/ports/servoshell/prefs.rs
++++ b/ports/servoshell/prefs.rs
+@@ -55,6 +55,31 @@ pub(crate) static EXPERIMENTAL_PREFS: &[&str] = &[
+     "layout_css_writing_mode_enabled",
+ ];
+ 
++/// The user agent string that Shinobi sends. It is the standard Firefox shape: sites and
++/// bot checks treat unknown product tokens and a malformed platform part as a sign of a
++/// non-standard browser. A user prefs file or `--user-agent` can still override it.
++#[cfg(target_os = "windows")]
++pub(crate) const SHINOBI_USER_AGENT: &str =
++    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0";
++
++/// Preferences that Shinobi enables by default so that web sites get working site
++/// storage, service workers and GL video output without any command line flags.
++/// A user prefs file or a `--pref` argument can still override these.
++pub(crate) static SHINOBI_DEFAULT_PREFS: &[&str] = &[
++    // Site storage APIs that Servo keeps behind an experimental flag.
++    "dom_cookiestore_enabled",
++    "dom_indexeddb_enabled",
++    "dom_permissions_enabled",
++    "dom_serviceworker_enabled",
++    "dom_storage_manager_api_enabled",
++    // Output video frames through the GL video handler instead of dropping them.
++    "media_glvideo_enabled",
++    // WebGL 2 and OffscreenCanvas are off by default. Cloudflare's human check fails when
++    // WebGL 1 is on but WebGL 2 is off, and modern canvas scripts expect both.
++    "dom_webgl2_enabled",
++    "dom_offscreen_canvas_enabled",
++];
++
+ #[cfg_attr(any(target_os = "android", target_env = "ohos"), expect(dead_code))]
+ #[derive(Clone)]
+ pub(crate) struct ServoShellPreferences {
+@@ -204,12 +229,19 @@ fn get_preferences(prefs_files: &[PathBuf], config_dir: &Option<PathBuf>) -> Pre
+         };
+ 
+     let mut preferences = Preferences::default();
++    #[cfg(target_os = "windows")]
++    {
++        preferences.user_agent = SHINOBI_USER_AGENT.to_owned();
++    }
++    for pref in SHINOBI_DEFAULT_PREFS {
++        preferences.set_value(pref, PrefValue::Bool(true));
++    }
+     apply_preferences(&mut preferences, user_prefs_hash);
+     for pref_file_path in prefs_files.iter() {
+         apply_preferences(&mut preferences, read_prefs_file(pref_file_path))
+     }
+ 
+-    preferences.embedder_name = "servoshell".into();
++    preferences.embedder_name = "shinobi".into();
+ 
+     preferences
+ }
+@@ -587,9 +619,9 @@ struct CmdArgs {
+     #[bpaf(long)]
+     zealous_gc: bool,
+ 
+-    /// The url we should load.
+-    #[bpaf(positional("URL"), fallback(String::from("https://shinobi-browser.pages.dev")))]
+-    url: String,
++    /// The url we should load. Without it, the last session is restored.
++    #[bpaf(positional("URL"))]
++    url: Option<String>,
+ }
+ 
+ fn update_preferences_from_command_line_arguments(
+@@ -724,7 +756,7 @@ fn parse_arguments_helper(args_without_binary: Args) -> ArgumentParsingResult {
+     }
+ 
+     let servoshell_preferences = ServoShellPreferences {
+-        url: Some(cmd_args.url),
++        url: cmd_args.url,
+         no_native_titlebar: cmd_args.no_native_titlebar,
+         device_pixel_ratio_override: cmd_args.device_pixel_ratio,
+         clean_shutdown: cmd_args.clean_shutdown,
+diff --git a/ports/servoshell/running_app_state.rs b/ports/servoshell/running_app_state.rs
+index bd5ce723c39..fe818714864 100644
+--- a/ports/servoshell/running_app_state.rs
++++ b/ports/servoshell/running_app_state.rs
+@@ -48,61 +48,17 @@ use crate::webdriver::WebDriverEmbedderControls;
+ use crate::window::{
+     PlatformWindow, ServoShellWindow, ServoShellWindowId, TopLevelWebViewCreationRequest,
+ };
+-// Shinobi: conservative third-party tracker blocking.
+-fn shinobi_should_block_tracker(load: &WebResourceLoad) -> bool {
+-    let request = &load.request;
+-
+-    if request.is_for_main_frame {
+-        return false;
+-    }
+-
+-    let Some(request_host) = request.url.as_url().host_str() else {
+-        return false;
+-    };
+-    let Some(referrer) = request.referrer_url.as_ref() else {
+-        return false;
+-    };
+-    let Some(referrer_host) = referrer.as_url().host_str() else {
+-        return false;
+-    };
+-
+-    let request_host = request_host.to_ascii_lowercase();
+-    let referrer_host = referrer_host.to_ascii_lowercase();
+-
+-    let same_site = request_host == referrer_host
+-        || request_host.ends_with(&format!(".{referrer_host}"))
+-        || referrer_host.ends_with(&format!(".{request_host}"));
+-
+-    if same_site {
+-        return false;
+-    }
+-
+-    const TRACKER_DOMAINS: &[&str] = &[
+-        "doubleclick.net",
+-        "google-analytics.com",
+-        "googletagmanager.com",
+-        "googlesyndication.com",
+-        "facebook.net",
+-        "connect.facebook.net",
+-        "hotjar.com",
+-        "segment.io",
+-        "segment.com",
+-        "amplitude.com",
+-        "mixpanel.com",
+-        "clarity.ms",
+-    ];
+-
+-    TRACKER_DOMAINS.iter().any(|domain| {
+-        request_host == *domain || request_host.ends_with(&format!(".{domain}"))
+-    })
++// Shinobi: count page requests and stop the ones the user chose to stop.
++// The counting and the decision live in `desktop/xray.rs`.
++fn shinobi_handle_request(webview: Option<WebViewId>, load: WebResourceLoad) {
++    if !crate::desktop::xray::handle_request(webview, &load) {
++        return;
++    }
++    let url = load.request.url.as_url().clone();
++    load.intercept(WebResourceResponse::new(url)).cancel();
+ }
+ 
+-fn shinobi_intercept_tracker(load: WebResourceLoad) {
+-    if shinobi_should_block_tracker(&load) {
+-        let url = load.request.url.as_url().clone();
+-        load.intercept(WebResourceResponse::new(url)).cancel();
+-    }
+-}
++
+ 
+ #[cfg(all(
+     any(coverage, llvm_pgo),
+@@ -234,7 +190,11 @@ pub(crate) enum UserInterfaceCommand {
+     Reload,
+     ReloadAll,
+     NewWebView,
++    /// Open a tab with the given address (used to restore a session).
++    OpenWebView(Url),
+     CloseWebView(WebViewId),
++    /// Reopen the most recently closed tab.
++    ReopenClosedTab,
+     NewWindow(TopLevelWebViewCreationRequest),
+ }
+ 
+@@ -777,8 +737,10 @@ impl RunningAppState {
+ }
+ 
+ impl WebViewDelegate for RunningAppState {
+-    fn load_web_resource(&self, _webview: WebView, load: WebResourceLoad) {
+-        shinobi_intercept_tracker(load);
++    fn load_web_resource(&self, webview: WebView, load: WebResourceLoad) {
++        shinobi_handle_request(Some(webview.id()), load);
++        // The X-Ray pill shows these counts, so ask for a repaint.
++        self.window_for_webview(&webview).set_needs_update();
+     }
+ 
+     fn screen_geometry(&self, webview: WebView) -> Option<servo::ScreenGeometry> {
+@@ -970,7 +932,7 @@ impl WebViewDelegate for RunningAppState {
+ struct ServoShellServoDelegate;
+ impl ServoDelegate for ServoShellServoDelegate {
+     fn load_web_resource(&self, load: WebResourceLoad) {
+-        shinobi_intercept_tracker(load);
++        shinobi_handle_request(None, load);
+     }
+ 
+     fn notify_devtools_server_started(&self, port: u16, _token: String) {
+diff --git a/ports/servoshell/window.rs b/ports/servoshell/window.rs
+index d3b97e0a43c..1da55abdce7 100644
+--- a/ports/servoshell/window.rs
++++ b/ports/servoshell/window.rs
+@@ -80,6 +80,8 @@ pub(crate) struct ServoShellWindow {
+     pending_favicon_loads: RefCell<Vec<WebViewId>>,
+     /// Pending [`UserInterfaceCommand`] that have yet to be processed by the main loop.
+     pending_commands: RefCell<Vec<UserInterfaceCommand>>,
++    /// Addresses of the recently closed tabs, newest last, for `Ctrl+Shift+T`.
++    closed_tabs: RefCell<Vec<Url>>,
+ }
+ 
+ pub(crate) enum TopLevelWebViewCreationRequest {
+@@ -97,6 +99,7 @@ impl ServoShellWindow {
+             needs_repaint: Default::default(),
+             pending_favicon_loads: Default::default(),
+             pending_commands: Default::default(),
++            closed_tabs: Default::default(),
+         }
+     }
+ 
+@@ -263,6 +266,18 @@ impl ServoShellWindow {
+     ///
+     /// Note: This can happen because we can trigger a close with a UI action and then get
+     /// the close notification via the [`WebViewDelegate`] later.
++    /// Remember a tab the user closed, so `Ctrl+Shift+T` can bring it back.
++    fn remember_closed_tab(&self, url: Url) {
++        if !matches!(url.scheme(), "http" | "https" | "file") {
++            return;
++        }
++        let mut closed_tabs = self.closed_tabs.borrow_mut();
++        closed_tabs.push(url);
++        if closed_tabs.len() > 20 {
++            closed_tabs.remove(0);
++        }
++    }
++
+     pub(crate) fn close_webview(&self, webview_id: WebViewId) {
+         let mut webview_collection = self.webview_collection.borrow_mut();
+         if webview_collection.remove(webview_id).is_none() {
+@@ -347,10 +362,12 @@ impl ServoShellWindow {
+             match event {
+                 UserInterfaceCommand::Go(location) => {
+                     self.set_needs_update();
+-                    let Some(url) = location_bar_input_to_url(
+-                        &location.clone(),
++                    // Use the search engine chosen in Settings, if there is one.
++                    let search_template = crate::desktop::settings::search_template(
+                         &state.servoshell_preferences.searchpage,
+-                    ) else {
++                    );
++                    let Some(url) = location_bar_input_to_url(&location.clone(), &search_template)
++                    else {
+                         warn!("failed to parse location");
+                         break;
+                     };
+@@ -390,10 +407,33 @@ impl ServoShellWindow {
+                         TopLevelWebViewCreationRequest::WithUrl(url),
+                     );
+                 },
++                UserInterfaceCommand::OpenWebView(url) => {
++                    self.set_needs_update();
++                    self.create_and_activate_toplevel_webview(
++                        state.clone(),
++                        TopLevelWebViewCreationRequest::WithUrl(url),
++                    );
++                },
+                 UserInterfaceCommand::CloseWebView(id) => {
+                     self.set_needs_update();
++                    if let Some(webview) = self.webview_by_id(id)
++                        && let Some(url) = webview.url()
++                    {
++                        self.remember_closed_tab(url);
++                    }
+                     self.close_webview(id);
+                 },
++                UserInterfaceCommand::ReopenClosedTab => {
++                    // Drop the borrow before the new tab is created.
++                    let url = self.closed_tabs.borrow_mut().pop();
++                    if let Some(url) = url {
++                        self.set_needs_update();
++                        self.create_and_activate_toplevel_webview(
++                            state.clone(),
++                            TopLevelWebViewCreationRequest::WithUrl(url),
++                        );
++                    }
++                },
+                 UserInterfaceCommand::NewWindow(creation_request) => {
+                     let Some(create_platform_window) = create_platform_window else {
+                         continue;

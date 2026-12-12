@@ -1,0 +1,62 @@
+diff --git a/ports/servoshell/running_app_state.rs b/ports/servoshell/running_app_state.rs
+--- a/ports/servoshell/running_app_state.rs
++++ b/ports/servoshell/running_app_state.rs
+@@ -293,6 +293,9 @@ pub(crate) struct RunningAppState {
+     windows: RefCell<Vec<Rc<ServoShellWindow>>>,
+ 
+     /// The currently focused [`ServoShellWindow`], if one is focused.
+     focused_window: RefCell<Option<Rc<ServoShellWindow>>>,
+ 
++    /// Per-tab navigation history exposed to Shinobi's native History menu.
++    pub(crate) history_entries: RefCell<HashMap<WebViewId, (Vec<Url>, usize)>>,
++
+     /// Whether accessibility is active in servoshell.
+@@ -335,4 +338,5 @@ impl RunningAppState {
+         Self {
+             windows: Default::default(),
+             focused_window: Default::default(),
++            history_entries: Default::default(),
+             #[cfg(all(
+@@ -788,3 +792,6 @@ impl WebViewDelegate for RunningAppState {
+-    fn notify_history_changed(&self, webview: WebView, _entries: Vec<Url>, _current: usize) {
++    fn notify_history_changed(&self, webview: WebView, entries: Vec<Url>, current: usize) {
++        self.history_entries
++            .borrow_mut()
++            .insert(webview.id(), (entries, current));
+         self.window_for_webview(&webview).set_needs_update();
+     }
+diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
+--- a/ports/servoshell/desktop/gui.rs
++++ b/ports/servoshell/desktop/gui.rs
+@@ -687,2 +687,31 @@
++                                    if let Some(webview) = window.active_webview() {
++                                        ui.menu_button("History", |ui| {
++                                            let history = state.history_entries.borrow();
++                                            if let Some((entries, current)) =
++                                                history.get(&webview.id())
++                                            {
++                                                if entries.is_empty() {
++                                                    ui.label("No browsing history");
++                                                } else {
++                                                    for (index, url) in entries.iter().enumerate().rev().take(50) {
++                                                        let label = if index == *current {
++                                                            format!("● {}", url)
++                                                        } else {
++                                                            url.to_string()
++                                                        };
++                                                        if ui.button(label).clicked() {
++                                                            window.queue_user_interface_command(
++                                                                UserInterfaceCommand::Go(url.to_string()),
++                                                            );
++                                                            ui.close();
++                                                        }
++                                                    }
++                                                }
++                                            } else {
++                                                ui.label("No browsing history");
++                                            }
++                                        });
++                                    }
++
+                                     let mut experimental_preferences_enabled =
+                                         state.experimental_preferences_enabled();

@@ -1,0 +1,99 @@
+diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
+--- a/ports/servoshell/desktop/gui.rs
++++ b/ports/servoshell/desktop/gui.rs
+@@ -96,5 +96,8 @@ pub struct Gui {
+     /// Shinobi's bundled logo texture, retained between egui frames.
+     shinobi_logo: egui::TextureHandle,
+ 
++    /// Material Design home icon used by Shinobi's native toolbar.
++    home_icon: egui::TextureHandle,
++
+     /// Whether the location has been edited by the user without clicking Go.
+     location_dirty: bool,
+@@ -303,6 +306,23 @@ impl Gui {
+             egui::TextureOptions::LINEAR,
+         );
+ 
++        // Bundle the home icon as a native egui texture (no web UI assets).
++        let home_icon_bytes = include_bytes!("../../../../../assets/home-icon.png");
++        let home_icon_image = image::load_from_memory(home_icon_bytes)
++            .expect("Shinobi home icon should be a valid PNG")
++            .to_rgba8();
++        let home_icon_size = [
++            home_icon_image.width() as usize,
++            home_icon_image.height() as usize,
++        ];
++        let home_icon_color_image =
++            egui::ColorImage::from_rgba_unmultiplied(home_icon_size, home_icon_image.as_raw());
++        let home_icon = context.egui_ctx.load_texture(
++            "shinobi-home-icon",
++            home_icon_color_image,
++            egui::TextureOptions::LINEAR,
++        );
++
+         context
+             .egui_winit
+             .init_accesskit(event_loop, winit_window, event_loop_proxy);
+@@ -333,5 +353,6 @@ impl Gui {
+             newtab_search: String::new(),
+             shinobi_logo,
++            home_icon,
+             location_dirty: false,
+             load_status: LoadStatus::Complete,
+             status_text: None,
+@@ -448,4 +468,4 @@ impl Gui {
+-    fn home_icon_button(ui: &mut egui::Ui) -> egui::Response {
++    fn home_icon_button(ui: &mut egui::Ui, icon: &egui::TextureHandle) -> egui::Response {
+         let (rect, response) =
+             ui.allocate_exact_size(Vec2::new(26.0, 26.0), egui::Sense::click());
+ 
+@@ -462,33 +482,13 @@ impl Gui {
+         } else {
+             ui.visuals().text_color()
+         };
+ 
+-        let stroke = egui::Stroke::new(1.7, color);
+-        let painter = ui.painter();
+-
+-        let roof = egui::pos2(rect.center().x, rect.top() + 5.0);
+-        let left_eave = egui::pos2(rect.left() + 5.5, rect.top() + 11.0);
+-        let right_eave = egui::pos2(rect.right() - 5.5, rect.top() + 11.0);
+-
+-        let left_wall_top = egui::pos2(rect.left() + 7.0, rect.top() + 10.5);
+-        let right_wall_top = egui::pos2(rect.right() - 7.0, rect.top() + 10.5);
+-        let left_bottom = egui::pos2(rect.left() + 7.0, rect.bottom() - 5.0);
+-        let right_bottom = egui::pos2(rect.right() - 7.0, rect.bottom() - 5.0);
+-
+-        let door_left_top = egui::pos2(rect.center().x - 2.5, rect.center().y + 2.5);
+-        let door_right_top = egui::pos2(rect.center().x + 2.5, rect.center().y + 2.5);
+-        let door_left_bottom = egui::pos2(door_left_top.x, left_bottom.y);
+-        let door_right_bottom = egui::pos2(door_right_top.x, right_bottom.y);
+-
+-        painter.line_segment([roof, left_eave], stroke);
+-        painter.line_segment([roof, right_eave], stroke);
+-        painter.line_segment([left_wall_top, left_bottom], stroke);
+-        painter.line_segment([right_wall_top, right_bottom], stroke);
+-        painter.line_segment([left_bottom, door_left_bottom], stroke);
+-        painter.line_segment([door_right_bottom, right_bottom], stroke);
+-        painter.line_segment([door_left_top, door_right_top], stroke);
+-        painter.line_segment([door_left_top, door_left_bottom], stroke);
+-        painter.line_segment([door_right_top, door_right_bottom], stroke);
++        ui.painter().image(
++            icon.id(),
++            rect.shrink(3.0),
++            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
++            color,
++        );
+ 
+         response.on_hover_text("Home")
+     }
+@@ -604,4 +605,5 @@ impl Gui {
+             newtab_search,
+             shinobi_logo,
++            home_icon,
+             ..
+         } = self;
+@@ -750,2 +751,2 @@ impl Gui {
+-                            let home_button = Gui::home_icon_button(ui);
++                            let home_button = Gui::home_icon_button(ui, home_icon);
+                            if home_button.clicked() {

@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101114">
+<title>Shinobi Browser — a quiet web, built in Rust on Servo</title>
+<meta name="description" content="Shinobi is an open-source, Windows-first desktop browser built in Rust on the Servo engine. Early development; not yet consumer-ready.">
+<link rel="icon" href="/logo.png">
+<link rel="stylesheet" href="/style.css?v=20261212">
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div>
+
+<header class="topbar">
+    <a class="brand" href="/">
+        <img src="/logo.png" alt="" width="36" height="36">
+        <span>SHINOBI</span>
+    </a>
+    <nav class="nav">
+        <a href="#status">Status</a>
+        <a href="#features">Features</a>
+        <a href="#next">Next</a>
+        <a href="#build">Build</a>
+        <a class="nav-out" href="https://github.com/bernum176/shinobi-browser">GitHub ↗</a>
+    </nav>
+</header>
+
+<main>
+    <section class="hero">
+        <img class="wordmark" src="/wordmark.png" alt="Shinobi" width="900" height="379">
+        <p class="eyebrow">MOVE SILENTLY. EXPLORE FREELY.</p>
+        <h1>A quiet browser,<br>built in Rust on <span>Servo</span>.</h1>
+        <p class="lede">
+            Shinobi is an open-source desktop browser for Windows. The web engine is
+            Servo. The browser around it is native Rust and egui, not HTML.
+        </p>
+        <div class="actions">
+            <a class="btn" href="https://github.com/bernum176/shinobi-browser">View the source ↗</a>
+            <a class="btn ghost" href="#build">Build it yourself</a>
+        </div>
+        <p class="notice">
+            <strong>Early development.</strong> Shinobi is not consumer-ready. Many web
+            features and browser features are still missing.
+        </p>
+    </section>
+
+    <section id="status" class="band">
+        <div class="band-head">
+            <span>WHERE IT STANDS</span>
+            <span class="note">DECEMBER 2026</span>
+        </div>
+        <div class="grid">
+            <article class="card">
+                <h2>Working today</h2>
+                <ul>
+                    <li>Servo render engine, pinned to a known revision</li>
+                    <li>Native egui browser chrome and New Tab page</li>
+                    <li>Tab strip, address bar and history navigation</li>
+                    <li>Bookmarks, downloads pane and session restore</li>
+                    <li>Settings for home page, search engine and download folder</li>
+                    <li>Network X-Ray pill: request count and third-party blocking</li>
+                </ul>
+            </article>
+            <article class="card">
+                <h2>Not ready yet</h2>
+                <ul>
+                    <li>Video and audio streaming that needs MSE</li>
+                    <li>Many sign-in and bot-check pages</li>
+                    <li>Installer and signed releases</li>
+                    <li>Extensions, profiles and sync</li>
+                    <li>Security review</li>
+                </ul>
+            </article>
+        </div>
+    </section>
+
+    <section id="features" class="band">
+        <div class="band-head">
+            <span>HOW IT IS BUILT</span>
+            <span class="note">SMALL CORE. FEW DEPENDENCIES.</span>
+        </div>
+        <div class="grid">
+            <article class="card">
+                <div class="num">01</div>
+                <h2>Engine: Servo</h2>
+                <p>
+                    Servo does the web platform work: layout, style, script and network.
+                    Shinobi tracks a pinned revision and keeps its changes in one patch.
+                </p>
+            </article>
+        </div>
+    </section>
+
+    <section id="next" class="band">
+        <div class="band-head">
+            <span>WHAT COMES NEXT</span>
+            <span class="note">IN DEVELOPMENT · EASY AND MOST ASKED FIRST</span>
+        </div>
+        <div class="grid three">
+            <article class="card">
+                <div class="num">NOW · IN THE BUILD</div>
+                <h2>Network X-Ray</h2>
+                <p>
+                    A pill in the toolbar counts the requests a page makes and how many
+                    come from other sites. Click it to stop third-party loads at the
+                    engine level, before they run; the pill turns red and counts them.
+                    Tested in a packaged build on 12 December 2026. The switch resets
+                    when the app restarts for now.
+                </p>
+            </article>
+            <article class="card">
+                <div class="num">THEN · ABOUT 2 DAYS</div>
+                <h2>Compatibility fixes</h2>
+                <p>
+                    If a page looks broken, reload it with a Chrome user agent, or open
+                    it in your default browser. Two menu items for the most common
+                    complaint about a young engine.
+                </p>
+            </article>
+            <article class="card">
+                <div class="num">AFTER · 1–2 WEEKS</div>
+                <h2>Checkpoints</h2>
+                <p>
+                    Name your open tabs and save them as one plain file. Close all of
+                    them and bring the set back later. No account, no cloud, and files
+                    you can copy, back up or share.
+                </p>
+            </article>
+        </div>
+        <p class="more">
+            Later: Reader mode, then full-text search over the pages you have read.
+            Scroll and form restore inside a checkpoint wait for engine support.
+            The full order and time estimates are in docs/FEATURES.md in the source tree.
+            Items here are in development, not shipped.
+        </p>
+    </section>
+
+    <section id="build" class="band">
+        <div class="band-head">
+            <span>BUILD ON WINDOWS</span>
+            <span class="note">RUST · VISUAL STUDIO 2022 · PYTHON 3</span>
+        </div>
+        <div class="build">
+            <p>
+                Clone the repository with the Servo submodule, then run the bootstrap
+                script. It checks the Servo revision, applies the Shinobi patch and can
+                start the build.
+            </p>
+<pre><code>git clone --recurse-submodules https://github.com/bernum176/shinobi-browser.git
+Set-Location shinobi-browser
+.\scripts\bootstrap-servo.ps1 -Build</code></pre>
+            <p class="note">
+                The first build takes a long time and much disk space. See the
+                <a href="https://github.com/bernum176/shinobi-browser/blob/main/README.md">README</a>
+                and the <a href="https://book.servo.org/">Servo Book</a>.
+            </p>
+        </div>
+    </section>
+</main>
+
+<footer>
+    <span>SHINOBI BROWSER · MIT LICENCE</span>
+    <span>BUILT ON <a href="https://servo.org/">SERVO</a></span>
+</footer>
+</body>
+</html>
